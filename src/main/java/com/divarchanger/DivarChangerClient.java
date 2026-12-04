@@ -6,11 +6,18 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.network.PlayerListEntry;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.scoreboard.Team;
@@ -18,6 +25,7 @@ import net.minecraft.text.MutableText;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import org.lwjgl.glfw.GLFW;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -33,25 +41,66 @@ import java.util.Random;
 public class DivarChangerClient implements ClientModInitializer {
     private static final Path CONFIG_DIR = FabricLoader.getInstance().getConfigDir();
     private static final Path SETTINGS_FILE = CONFIG_DIR.resolve("divarchanger_settings.properties");
+    private static final Path BLACKLIST_FILE = CONFIG_DIR.resolve("divarchanger_blacklist.txt");
     private static final Path TEMPLATE_FILE = CONFIG_DIR.resolve("divarchanger_template.json");
 
     private static final Random RANDOM = new Random();
 
+    private static KeyBinding openMenuKey;
+    private static KeyBinding quickFakeKey;
+
     private static String customBuyer = "Player123";
     private static boolean masterEnabled = true;
-    private static String buyerMode = "CUSTOM"; // CUSTOM, RANDOM, OFF
+    private static String buyerMode = "RANDOM"; // RANDOM, CUSTOM, OFF
+    private static boolean quickFakeEnabled = true;
     private static boolean autoScreenshot = false;
+    private static int timerPreset = 0; // 0: OFF, 1: 2-5m, 2: 3-7m, 3: 5-10m
 
     private static String currentRandomBuyer = "";
     private static int remainingRandomUses = 0;
+    private static final List<String> blacklist = new ArrayList<>();
 
     private static int screenshotDelayTicks = -1;
+    private static int timerTicksRemaining = -1;
+    private static boolean pendingOpenMenu = false;
 
     @Override
     public void onInitializeClient() {
         loadSettings();
+        loadBlacklist();
+        resetTimer();
+
+        openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.divarchanger.open_menu",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_K,
+                "category.divarchanger"
+        ));
+
+        quickFakeKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.divarchanger.quick_fake",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_G,
+                "category.divarchanger"
+        ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (pendingOpenMenu) {
+                pendingOpenMenu = false;
+                client.setScreen(new DivarConfigScreen(null));
+                return;
+            }
+
+            while (openMenuKey.wasPressed()) {
+                client.setScreen(new DivarConfigScreen(client.currentScreen));
+            }
+
+            while (quickFakeKey.wasPressed()) {
+                if (masterEnabled && quickFakeEnabled && client.player != null) {
+                    executeFakeSale(client, true);
+                }
+            }
+
             if (screenshotDelayTicks > 0) {
                 screenshotDelayTicks--;
             } else if (screenshotDelayTicks == 0) {
@@ -60,15 +109,34 @@ public class DivarChangerClient implements ClientModInitializer {
                     ScreenshotRecorder.saveScreenshot(client.runDirectory, client.getFramebuffer(), text -> {});
                 }
             }
+
+            if (masterEnabled && timerPreset > 0 && client.player != null && client.world != null) {
+                if (timerTicksRemaining > 0) {
+                    timerTicksRemaining--;
+                } else {
+                    executeFakeSale(client, true);
+                    resetTimer();
+                }
+            }
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommandManager.literal("dv")
+                    .executes(context -> {
+                        pendingOpenMenu = true;
+                        return 1;
+                    })
+                    .then(ClientCommandManager.literal("menu")
+                            .executes(context -> {
+                                pendingOpenMenu = true;
+                                return 1;
+                            })
+                    )
                     .then(ClientCommandManager.literal("on")
                             .executes(context -> {
                                 masterEnabled = true;
                                 if ("OFF".equals(buyerMode)) {
-                                    buyerMode = "CUSTOM";
+                                    buyerMode = "RANDOM";
                                 }
                                 saveSettings();
                                 sendInfo(context.getSource(), "Mod Roshan Shod (Mode: " + buyerMode + ")", Formatting.GREEN);
@@ -141,26 +209,41 @@ public class DivarChangerClient implements ClientModInitializer {
                                     })
                             )
                     )
+                    .then(ClientCommandManager.literal("block")
+                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                    .executes(context -> {
+                                        String name = StringArgumentType.getString(context, "name").trim();
+                                        if (addToBlacklist(name)) {
+                                            sendInfo(context.getSource(), "Blocked: " + name, Formatting.YELLOW);
+                                        } else {
+                                            sendInfo(context.getSource(), "Ghablan dar blacklist bood.", Formatting.GRAY);
+                                        }
+                                        return 1;
+                                    })
+                            )
+                    )
+                    .then(ClientCommandManager.literal("unblock")
+                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                    .executes(context -> {
+                                        String name = StringArgumentType.getString(context, "name").trim();
+                                        if (removeFromBlacklist(name)) {
+                                            sendInfo(context.getSource(), "Unblocked: " + name, Formatting.GREEN);
+                                        } else {
+                                            sendInfo(context.getSource(), "Dar blacklist peyda nashod.", Formatting.GRAY);
+                                        }
+                                        return 1;
+                                    })
+                            )
+                    )
                     .then(ClientCommandManager.literal("fake")
                             .executes(context -> {
-                                String targetName = "RANDOM".equals(buyerMode)
-                                        ? getStickyRandomOnlinePlayer(null)
-                                        : customBuyer;
-
-                                context.getSource().sendFeedback(buildDivarMessage(registryAccess, targetName));
-                                if (autoScreenshot) {
-                                    screenshotDelayTicks = 3;
-                                }
+                                executeFakeSale(MinecraftClient.getInstance(), true);
                                 return 1;
                             })
                     )
                     .then(ClientCommandManager.literal("test")
                             .executes(context -> {
-                                String targetName = "RANDOM".equals(buyerMode)
-                                        ? getStickyRandomOnlinePlayer(null)
-                                        : customBuyer;
-
-                                context.getSource().sendFeedback(buildDivarMessage(registryAccess, targetName));
+                                executeFakeSale(MinecraftClient.getInstance(), false);
                                 return 1;
                             })
                     )
@@ -214,6 +297,22 @@ public class DivarChangerClient implements ClientModInitializer {
             }
             return message;
         });
+    }
+
+    private static void executeFakeSale(MinecraftClient client, boolean allowScreenshot) {
+        if (client == null || client.player == null || client.getNetworkHandler() == null) {
+            return;
+        }
+        String targetName = "RANDOM".equals(buyerMode)
+                ? getStickyRandomOnlinePlayer(null)
+                : customBuyer;
+
+        MutableText msg = buildDivarMessage(client.getNetworkHandler().getRegistryManager(), targetName);
+        client.player.sendMessage(msg, false);
+
+        if (allowScreenshot && autoScreenshot) {
+            screenshotDelayTicks = 3;
+        }
     }
 
     private static MutableText buildDivarMessage(RegistryWrapper.WrapperLookup registryAccess, String targetName) {
@@ -277,7 +376,7 @@ public class DivarChangerClient implements ClientModInitializer {
             if (name.equalsIgnoreCase(selfName) || name.equalsIgnoreCase(playerEntityName)) {
                 continue;
             }
-            if (hasMavadforoshJob(entry)) {
+            if (isBlacklisted(name) || hasMavadforoshJob(entry)) {
                 continue;
             }
             validOnlinePlayers.add(name);
@@ -289,6 +388,7 @@ public class DivarChangerClient implements ClientModInitializer {
 
         if (!currentRandomBuyer.isEmpty()
                 && remainingRandomUses > 0
+                && !isBlacklisted(currentRandomBuyer)
                 && (excludeBuyer == null || !currentRandomBuyer.equalsIgnoreCase(excludeBuyer))) {
             for (String onlineName : validOnlinePlayers) {
                 if (onlineName.equalsIgnoreCase(currentRandomBuyer)) {
@@ -312,86 +412,4 @@ public class DivarChangerClient implements ClientModInitializer {
         currentRandomBuyer = candidates.get(RANDOM.nextInt(candidates.size()));
         int totalBatch = 6 + RANDOM.nextInt(17);
         remainingRandomUses = totalBatch - 1;
-        saveSettings();
-        return currentRandomBuyer;
-    }
-
-    private static boolean hasMavadforoshJob(PlayerListEntry entry) {
-        StringBuilder tabText = new StringBuilder();
-        if (entry.getDisplayName() != null) {
-            tabText.append(entry.getDisplayName().getString()).append(" ");
-        }
-        Team team = entry.getScoreboardTeam();
-        if (team != null) {
-            if (team.getPrefix() != null) {
-                tabText.append(team.getPrefix().getString()).append(" ");
-            }
-            if (team.getSuffix() != null) {
-                tabText.append(team.getSuffix().getString()).append(" ");
-            }
-        }
-        String lower = tabText.toString().toLowerCase(Locale.ROOT);
-        return lower.contains("mavadforosh") || lower.contains("mavad forosh");
-    }
-
-    private static void saveTemplate(Text message) {
-        try {
-            ClientPlayNetworkHandler handler = MinecraftClient.getInstance().getNetworkHandler();
-            if (handler != null) {
-                String json = Text.Serialization.toJsonString(message, handler.getRegistryManager());
-                Files.writeString(TEMPLATE_FILE, json, StandardCharsets.UTF_8);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static MutableText replaceFirstInText(Text text, String target, String replacement, boolean[] replaced) {
-        MutableText result = text.copyContentOnly().setStyle(text.getStyle());
-        String ownStr = result.getString();
-        if (!replaced[0] && ownStr.contains(target)) {
-            int idx = ownStr.indexOf(target);
-            String newStr = ownStr.substring(0, idx) + replacement + ownStr.substring(idx + target.length());
-            result = Text.literal(newStr).setStyle(text.getStyle());
-            replaced[0] = true;
-        }
-        for (Text sibling : text.getSiblings()) {
-            result.append(replaceFirstInText(sibling, target, replacement, replaced));
-        }
-        return result;
-    }
-
-    private static void loadSettings() {
-        try {
-            if (Files.exists(SETTINGS_FILE)) {
-                Properties props = new Properties();
-                try (InputStream in = Files.newInputStream(SETTINGS_FILE)) {
-                    props.load(in);
-                }
-                customBuyer = props.getProperty("customBuyer", "Player123");
-                masterEnabled = Boolean.parseBoolean(props.getProperty("masterEnabled", "true"));
-                buyerMode = props.getProperty("buyerMode", "CUSTOM");
-                autoScreenshot = Boolean.parseBoolean(props.getProperty("autoScreenshot", "false"));
-                currentRandomBuyer = props.getProperty("currentRandomBuyer", "");
-                remainingRandomUses = Integer.parseInt(props.getProperty("remainingRandomUses", "0"));
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static void saveSettings() {
-        try {
-            Properties props = new Properties();
-            props.setProperty("customBuyer", customBuyer);
-            props.setProperty("masterEnabled", Boolean.toString(masterEnabled));
-            props.setProperty("buyerMode", buyerMode);
-            props.setProperty("autoScreenshot", Boolean.toString(autoScreenshot));
-            props.setProperty("currentRandomBuyer", currentRandomBuyer);
-            props.setProperty("remainingRandomUses", Integer.toString(remainingRandomUses));
-            try (OutputStream out = Files.newOutputStream(SETTINGS_FILE)) {
-                props.store(out, "DivarChanger Settings");
-            }
-        } catch (Exception ignored) {
-        }
-    }
-                           }
-                
+        
