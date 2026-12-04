@@ -63,7 +63,7 @@ public class DivarChangerClient implements ClientModInitializer {
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            dispatcher.register(ClientCommandManager.literal("divar")
+            dispatcher.register(ClientCommandManager.literal("dv")
                     .then(ClientCommandManager.literal("on")
                             .executes(context -> {
                                 masterEnabled = true;
@@ -111,7 +111,7 @@ public class DivarChangerClient implements ClientModInitializer {
                                                 buyerMode = "CUSTOM";
                                                 saveSettings();
                                                 context.getSource().sendFeedback(
-                                                        Text.literal("[Divar] ").formatted(Formatting.GREEN, Formatting.BOLD)
+                                                        Text.literal("[DV] ").formatted(Formatting.GREEN, Formatting.BOLD)
                                                                 .append(Text.literal("Custom Buyer shod: ").formatted(Formatting.WHITE))
                                                                 .append(Text.literal(customBuyer).setStyle(Style.EMPTY.withColor(0xF7A8D8)))
                                                 );
@@ -251,7 +251,7 @@ public class DivarChangerClient implements ClientModInitializer {
 
     private static void sendInfo(FabricClientCommandSource source, String text, Formatting color) {
         source.sendFeedback(
-                Text.literal("[Divar] ").formatted(color, Formatting.BOLD)
+                Text.literal("[DV] ").formatted(color, Formatting.BOLD)
                         .append(Text.literal(text).formatted(Formatting.WHITE))
         );
     }
@@ -287,7 +287,6 @@ public class DivarChangerClient implements ClientModInitializer {
             return customBuyer;
         }
 
-        // Check if current sticky player is still valid, online, and has remaining uses (6 to 22)
         if (!currentRandomBuyer.isEmpty()
                 && remainingRandomUses > 0
                 && (excludeBuyer == null || !currentRandomBuyer.equalsIgnoreCase(excludeBuyer))) {
@@ -300,7 +299,6 @@ public class DivarChangerClient implements ClientModInitializer {
             }
         }
 
-        // Pick a new random player from online list (excluding real buyer if any)
         List<String> candidates = new ArrayList<>();
         for (String onlineName : validOnlinePlayers) {
             if (excludeBuyer == null || !onlineName.equalsIgnoreCase(excludeBuyer)) {
@@ -312,7 +310,7 @@ public class DivarChangerClient implements ClientModInitializer {
         }
 
         currentRandomBuyer = candidates.get(RANDOM.nextInt(candidates.size()));
-        int totalBatch = 6 + RANDOM.nextInt(17); // 6 to 22 inclusive
+        int totalBatch = 6 + RANDOM.nextInt(17);
         remainingRandomUses = totalBatch - 1;
         saveSettings();
         return currentRandomBuyer;
@@ -395,4 +393,5 @@ public class DivarChangerClient implements ClientModInitializer {
         } catch (Exception ignored) {
         }
     }
-                                              }
+                           }
+                
