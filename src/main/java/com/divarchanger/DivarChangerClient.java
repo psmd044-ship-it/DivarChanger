@@ -22,17 +22,47 @@ public class DivarChangerClient implements ClientModInitializer {
             .getConfigDir()
             .resolve("divarchanger_buyer.txt");
 
+    private static final Path STATE_FILE = FabricLoader.getInstance()
+            .getConfigDir()
+            .resolve("divarchanger_enabled.txt");
+
     private static final Path TEMPLATE_FILE = FabricLoader.getInstance()
             .getConfigDir()
             .resolve("divarchanger_template.json");
 
     private static String fakeBuyer = "Player123";
+    private static boolean isEnabled = true;
 
     @Override
     public void onInitializeClient() {
         loadBuyer();
+        loadState();
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommandManager.literal("divaron")
+                    .executes(context -> {
+                        isEnabled = true;
+                        saveState();
+                        context.getSource().sendFeedback(
+                                Text.literal("[DivarChanger] ").formatted(Formatting.GREEN)
+                                        .append(Text.literal("Roshan shod (ON).").formatted(Formatting.WHITE))
+                        );
+                        return 1;
+                    })
+            );
+
+            dispatcher.register(ClientCommandManager.literal("divaroff")
+                    .executes(context -> {
+                        isEnabled = false;
+                        saveState();
+                        context.getSource().sendFeedback(
+                                Text.literal("[DivarChanger] ").formatted(Formatting.RED)
+                                        .append(Text.literal("Khamoosh shod (OFF).").formatted(Formatting.WHITE))
+                        );
+                        return 1;
+                    })
+            );
+
             dispatcher.register(ClientCommandManager.literal("setbuyer")
                     .then(ClientCommandManager.argument("name", StringArgumentType.greedyString())
                             .executes(context -> {
@@ -88,7 +118,7 @@ public class DivarChangerClient implements ClientModInitializer {
         });
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
-            if (overlay) {
+            if (overlay || !isEnabled) {
                 return message;
             }
             String plain = message.getString();
@@ -146,6 +176,25 @@ public class DivarChangerClient implements ClientModInitializer {
     private static void saveBuyer() {
         try {
             Files.writeString(CONFIG_FILE, fakeBuyer, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void loadState() {
+        try {
+            if (Files.exists(STATE_FILE)) {
+                String saved = Files.readString(STATE_FILE, StandardCharsets.UTF_8).trim();
+                if (!saved.isEmpty()) {
+                    isEnabled = Boolean.parseBoolean(saved);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void saveState() {
+        try {
+            Files.writeString(STATE_FILE, Boolean.toString(isEnabled), StandardCharsets.UTF_8);
         } catch (Exception ignored) {
         }
     }
