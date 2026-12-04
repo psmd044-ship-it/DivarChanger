@@ -44,14 +44,15 @@ public class DivarChangerClient implements ClientModInitializer {
 
             dispatcher.register(ClientCommandManager.literal("testdivar")
                     .executes(context -> {
-                        MutableText preview = Text.literal("[").formatted(Formatting.GRAY, Formatting.BOLD)
-                                .append(Text.literal("Divar").formatted(Formatting.WHITE, Formatting.BOLD))
-                                .append(Text.literal("] ").formatted(Formatting.GRAY, Formatting.BOLD))
-                                .append(Text.literal(fakeBuyer).setStyle(Style.EMPTY.withColor(0xF3A6CE)))
-                                .append(Text.literal(" just bought ").setStyle(Style.EMPTY.withColor(0xDCEEFF)))
-                                .append(Text.literal("x4 ").setStyle(Style.EMPTY.withColor(0x6CE5FF).withBold(true)))
-                                .append(Text.literal("سیگار ").formatted(Formatting.YELLOW))
-                                .append(Text.literal("بهمن ").setStyle(Style.EMPTY.withColor(0xE87A24)))
+                        MutableText preview = Text.empty()
+                                .append(Text.literal("[").setStyle(Style.EMPTY.withColor(Formatting.GRAY).withBold(true)))
+                                .append(Text.literal("Divar").setStyle(Style.EMPTY.withColor(Formatting.WHITE).withBold(true)))
+                                .append(Text.literal("]").setStyle(Style.EMPTY.withColor(Formatting.GRAY).withBold(true)))
+                                .append(Text.literal(" " + fakeBuyer).setStyle(Style.EMPTY.withColor(0xF3A6CE).withBold(false)))
+                                .append(Text.literal(" just bought ").setStyle(Style.EMPTY.withColor(0xDCEEFF).withBold(false)))
+                                .append(Text.literal("x4 ").setStyle(Style.EMPTY.withColor(0x6CE5FF).withBold(false)))
+                                .append(Text.literal("سیگار ").setStyle(Style.EMPTY.withColor(Formatting.YELLOW).withBold(false)))
+                                .append(Text.literal("بهمن ").setStyle(Style.EMPTY.withColor(0xE87A24).withBold(false)))
                                 .append(Text.literal("for ").setStyle(Style.EMPTY.withColor(0xDCEEFF).withBold(true)))
                                 .append(Text.literal("$12.").setStyle(Style.EMPTY.withColor(0x6CE5FF).withBold(true)));
                         context.getSource().sendFeedback(preview);
