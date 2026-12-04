@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.text.MutableText;
+import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
@@ -34,7 +35,7 @@ public class DivarChangerClient implements ClientModInitializer {
                                 context.getSource().sendFeedback(
                                         Text.literal("[DivarChanger] ").formatted(Formatting.GREEN)
                                                 .append(Text.literal("Esm kharidar shod: ").formatted(Formatting.WHITE))
-                                                .append(Text.literal(fakeBuyer).formatted(Formatting.LIGHT_PURPLE))
+                                                .append(Text.literal(fakeBuyer).setStyle(Style.EMPTY.withColor(0xF3A6CE)))
                                 );
                                 return 1;
                             })
@@ -43,17 +44,16 @@ public class DivarChangerClient implements ClientModInitializer {
 
             dispatcher.register(ClientCommandManager.literal("testdivar")
                     .executes(context -> {
-                        MutableText preview = Text.literal("[").formatted(Formatting.DARK_GRAY)
-                                .append(Text.literal("Divar").formatted(Formatting.WHITE))
-                                .append(Text.literal("] ").formatted(Formatting.DARK_GRAY))
-                                .append(Text.literal(fakeBuyer).formatted(Formatting.LIGHT_PURPLE))
-                                .append(Text.literal(" just bought ").formatted(Formatting.GRAY))
-                                .append(Text.literal("x4 ").formatted(Formatting.AQUA))
-                                .append(Text.literal("سیگار ").formatted(Formatting.GOLD))
-                                .append(Text.literal("بهمن ").formatted(Formatting.YELLOW))
-                                .append(Text.literal("for ").formatted(Formatting.GRAY))
-                                .append(Text.literal("$12").formatted(Formatting.AQUA))
-                                .append(Text.literal(".").formatted(Formatting.GRAY));
+                        MutableText preview = Text.literal("[").formatted(Formatting.GRAY, Formatting.BOLD)
+                                .append(Text.literal("Divar").formatted(Formatting.WHITE, Formatting.BOLD))
+                                .append(Text.literal("] ").formatted(Formatting.GRAY, Formatting.BOLD))
+                                .append(Text.literal(fakeBuyer).setStyle(Style.EMPTY.withColor(0xF3A6CE)))
+                                .append(Text.literal(" just bought ").setStyle(Style.EMPTY.withColor(0xDCEEFF)))
+                                .append(Text.literal("x4 ").setStyle(Style.EMPTY.withColor(0x6CE5FF).withBold(true)))
+                                .append(Text.literal("سیگار ").formatted(Formatting.YELLOW))
+                                .append(Text.literal("بهمن ").setStyle(Style.EMPTY.withColor(0xE87A24)))
+                                .append(Text.literal("for ").setStyle(Style.EMPTY.withColor(0xDCEEFF).withBold(true)))
+                                .append(Text.literal("$12.").setStyle(Style.EMPTY.withColor(0x6CE5FF).withBold(true)));
                         context.getSource().sendFeedback(preview);
                         return 1;
                     })
@@ -78,9 +78,14 @@ public class DivarChangerClient implements ClientModInitializer {
     }
 
     private static MutableText replaceInText(Text text, String target, String replacement) {
-        Text contentOnly = text.copyContentOnly().setStyle(text.getStyle());
-        String ownStr = contentOnly.getString();
-        MutableText result = Text.literal(ownStr.replace(target, replacement)).setStyle(text.getStyle());
+        if (!text.getString().contains(target)) {
+            return text.copy();
+        }
+        MutableText result = text.copyContentOnly().setStyle(text.getStyle());
+        String ownStr = result.getString();
+        if (ownStr.contains(target)) {
+            result = Text.literal(ownStr.replace(target, replacement)).setStyle(text.getStyle());
+        }
         for (Text sibling : text.getSiblings()) {
             result.append(replaceInText(sibling, target, replacement));
         }
