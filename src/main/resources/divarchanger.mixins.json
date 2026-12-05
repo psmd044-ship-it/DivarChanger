@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "com.divarchanger.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "TeamMixin",
+    "GameRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
