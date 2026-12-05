@@ -1,5 +1,7 @@
 package com.divarchanger;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
@@ -10,17 +12,15 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.ScreenshotRecorder;
+import net.minecraft.item.ItemStack;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.scoreboard.Team;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
@@ -39,40 +39,75 @@ import java.util.Properties;
 import java.util.Random;
 
 public class DivarChangerClient implements ClientModInitializer {
-    private static final Path CONFIG_DIR = FabricLoader.getInstance().getConfigDir();
-    private static final Path SETTINGS_FILE = CONFIG_DIR.resolve("divarchanger_settings.properties");
-    private static final Path BLACKLIST_FILE = CONFIG_DIR.resolve("divarchanger_blacklist.txt");
-    private static final Path TEMPLATE_FILE = CONFIG_DIR.resolve("divarchanger_template.json");
-    private static final Random RANDOM = new Random();
+    static final Path CONFIG_DIR = FabricLoader.getInstance().getConfigDir();
+    static final Path SETTINGS_FILE = CONFIG_DIR.resolve("divarchanger_settings.properties");
+    static final Path BLACKLIST_FILE = CONFIG_DIR.resolve("divarchanger_blacklist.txt");
+    static final Path PRODUCTS_FILE = CONFIG_DIR.resolve("divarchanger_products.txt");
+    static final Random RANDOM = new Random();
 
-    private static KeyBinding openMenuKey;
-    private static KeyBinding quickFakeKey;
+    static class ProductEntry {
+        final String plainName;
+        final String jsonText;
+        int count;
+        long price;
+        ProductEntry(String plainName, String jsonText, int count, long price) {
+            this.plainName = plainName;
+            this.jsonText = jsonText;
+            this.count = Math.max(1, count);
+            this.price = Math.max(1L, price);
+        }
+    }
 
-    private static String customBuyer = "Player123";
-    private static boolean masterEnabled = true;
-    private static String buyerMode = "RANDOM";
-    private static boolean quickFakeEnabled = true;
-    private static boolean autoScreenshot = false;
-    private static int timerPreset = 0;
+    static KeyBinding openMenuKey;
+    static KeyBinding quickFakeKey;
+    static KeyBinding split4xKey;
 
-    private static String currentRandomBuyer = "";
-    private static int remainingRandomUses = 0;
-    private static final List<String> blacklist = new ArrayList<>();
+    static String customBuyer = "Player123";
+    static boolean masterEnabled = true;
+    static String buyerMode = "RANDOM";
+    static boolean quickFakeEnabled = true;
+    static boolean split4xEnabled = true;
+    static boolean autoScreenshot = false;
+    static boolean autoRotateProducts = false;
+    static int timerPreset = 0;
+    static int minRepeat = 6;
+    static int maxRepeat = 22;
+    static int selectedProductIndex = 0;
+    static int draftCount = 4;
+    static long draftPrice = 12L;
 
-    private static int screenshotDelayTicks = -1;
-    private static int timerTicksRemaining = -1;
-    private static boolean pendingOpenMenu = false;
+    static long fakeBankOffset = 0;
+    static long lastKnownRealBalance = -1;
 
+    static String currentRandomBuyer = "";
+    static int remainingRandomUses = 0;
+    static final List<String> blacklist = new ArrayList<>();
+    static final List<ProductEntry> products = new ArrayList<>();
+
+    static int pendingFakeSales = 0;
+    static int fakeSaleCooldownTicks = 0;
+    static final List<Long> screenshotQueue = new ArrayList<>();
+    static int screenshotDelayTicks = -1;
+    static boolean takeScreenshotThisFrame = false;
+    public static boolean spoofBalanceActive = false;
+
+    static int timerTicksRemaining = -1;
+    static boolean pendingOpenMenu = false;
+// === END PART 1A ===
     @Override
     public void onInitializeClient() {
         loadSettings();
         loadBlacklist();
+        loadProducts();
+        syncDraftFromSelected();
         resetTimer();
 
         openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.divarchanger.open_menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.divarchanger"));
         quickFakeKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.divarchanger.quick_fake", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.divarchanger"));
+        split4xKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.divarchanger.split_4x", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.divarchanger"));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (pendingOpenMenu) {
@@ -84,23 +119,40 @@ public class DivarChangerClient implements ClientModInitializer {
                 client.setScreen(new DivarConfigScreen(client.currentScreen));
             }
             while (quickFakeKey.wasPressed()) {
-                if (masterEnabled && quickFakeEnabled && client.player != null) {
-                    executeFakeSale(client, true);
-                }
+                if (masterEnabled && quickFakeEnabled && client.player != null) enqueueFakeSale();
             }
+            while (split4xKey.wasPressed()) {
+                if (masterEnabled && split4xEnabled && client.player != null) splitActiveHotbarSlotToTarget(client);
+            }
+
+            if (fakeSaleCooldownTicks > 0) {
+                fakeSaleCooldownTicks--;
+            } else if (pendingFakeSales > 0 && client.player != null) {
+                pendingFakeSales--;
+                executeFakeSale(client, true);
+                if (pendingFakeSales > 0) fakeSaleCooldownTicks = 6;
+            }
+
             if (screenshotDelayTicks > 0) {
                 screenshotDelayTicks--;
             } else if (screenshotDelayTicks == 0) {
                 screenshotDelayTicks = -1;
-                if (client.getFramebuffer() != null) {
-                    ScreenshotRecorder.saveScreenshot(client.runDirectory, client.getFramebuffer(), text -> {});
+                if (!screenshotQueue.isEmpty()) {
+                    long priceToAdd = screenshotQueue.remove(0);
+                    if (priceToAdd > 0) {
+                        fakeBankOffset += priceToAdd;
+                        saveSettings();
+                    }
+                    takeScreenshotThisFrame = true;
+                    if (!screenshotQueue.isEmpty()) screenshotDelayTicks = 5;
                 }
             }
+
             if (masterEnabled && timerPreset > 0 && client.player != null && client.world != null) {
                 if (timerTicksRemaining > 0) {
                     timerTicksRemaining--;
                 } else {
-                    executeFakeSale(client, true);
+                    enqueueFakeSale();
                     resetTimer();
                 }
             }
@@ -110,87 +162,52 @@ public class DivarChangerClient implements ClientModInitializer {
             dispatcher.register(ClientCommandManager.literal("dv")
                     .executes(c -> { pendingOpenMenu = true; return 1; })
                     .then(ClientCommandManager.literal("menu").executes(c -> { pendingOpenMenu = true; return 1; }))
+                    .then(ClientCommandManager.literal("additem")
+                            .executes(c -> {
+                                String added = addMainHandProduct(MinecraftClient.getInstance(), draftCount, draftPrice);
+                                if (added != null) sendInfo(c.getSource(), "Added: " + added + " (x" + draftCount + " • $" + draftPrice + ")", Formatting.GREEN);
+                                else sendInfo(c.getSource(), "Dastet khalie! Ye mahsool begir dastet.", Formatting.RED);
+                                return 1;
+                            })
+                            .then(ClientCommandManager.argument("count", IntegerArgumentType.integer(1, 640))
+                                    .then(ClientCommandManager.argument("price", LongArgumentType.longArg(1L, 1000000000L))
+                                            .executes(c -> {
+                                                int cnt = IntegerArgumentType.getInteger(c, "count");
+                                                long prc = LongArgumentType.getLong(c, "price");
+                                                String added = addMainHandProduct(MinecraftClient.getInstance(), cnt, prc);
+                                                if (added != null) sendInfo(c.getSource(), "Added: " + added + " (x" + cnt + " • $" + prc + ")", Formatting.GREEN);
+                                                else sendInfo(c.getSource(), "Dastet khalie! Ye mahsool begir dastet.", Formatting.RED);
+                                                return 1;
+                                            }))))
                     .then(ClientCommandManager.literal("on").executes(c -> {
-                        masterEnabled = true;
-                        if ("OFF".equals(buyerMode)) buyerMode = "RANDOM";
-                        saveSettings();
-                        sendInfo(c.getSource(), "Mod Roshan Shod (" + buyerMode + ")", Formatting.GREEN);
-                        return 1;
+                        masterEnabled = true; if ("OFF".equals(buyerMode)) buyerMode = "RANDOM"; saveSettings();
+                        sendInfo(c.getSource(), "Mod Roshan Shod (" + buyerMode + ")", Formatting.GREEN); return 1;
                     }))
                     .then(ClientCommandManager.literal("off").executes(c -> {
-                        masterEnabled = false;
-                        saveSettings();
-                        sendInfo(c.getSource(), "Mod Khamoosh Shod (OFF)", Formatting.RED);
-                        return 1;
+                        masterEnabled = false; saveSettings();
+                        sendInfo(c.getSource(), "Mod Khamoosh Shod (OFF)", Formatting.RED); return 1;
                     }))
                     .then(ClientCommandManager.literal("custom")
-                            .then(ClientCommandManager.literal("on").executes(c -> {
-                                masterEnabled = true; buyerMode = "CUSTOM"; saveSettings();
-                                sendInfo(c.getSource(), "Custom Buyer: ON (" + customBuyer + ")", Formatting.GREEN);
-                                return 1;
-                            }))
-                            .then(ClientCommandManager.literal("off").executes(c -> {
-                                if ("CUSTOM".equals(buyerMode)) buyerMode = "OFF";
-                                saveSettings();
-                                sendInfo(c.getSource(), "Custom Buyer: OFF", Formatting.RED);
-                                return 1;
-                            }))
                             .then(ClientCommandManager.literal("set")
                                     .then(ClientCommandManager.argument("name", StringArgumentType.greedyString()).executes(c -> {
                                         customBuyer = StringArgumentType.getString(c, "name").trim();
                                         masterEnabled = true; buyerMode = "CUSTOM"; saveSettings();
-                                        c.getSource().sendFeedback(Text.literal("[DV] ").formatted(Formatting.GREEN, Formatting.BOLD)
-                                                .append(Text.literal("Custom Buyer: ").formatted(Formatting.WHITE))
-                                                .append(Text.literal(customBuyer).setStyle(Style.EMPTY.withColor(0xF7A8D8))));
-                                        return 1;
+                                        sendInfo(c.getSource(), "Custom Buyer: " + customBuyer, Formatting.GREEN); return 1;
                                     }))))
-                    .then(ClientCommandManager.literal("random")
-                            .then(ClientCommandManager.literal("on").executes(c -> {
-                                masterEnabled = true; buyerMode = "RANDOM"; saveSettings();
-                                sendInfo(c.getSource(), "Random Buyer: ON (6-22x)", Formatting.GREEN);
-                                return 1;
-                            }))
-                            .then(ClientCommandManager.literal("off").executes(c -> {
-                                if ("RANDOM".equals(buyerMode)) buyerMode = "OFF";
-                                saveSettings();
-                                sendInfo(c.getSource(), "Random Buyer: OFF", Formatting.RED);
-                                return 1;
-                            })))
-// === END PART 1 ===
-                                                    .then(ClientCommandManager.literal("block")
+                    .then(ClientCommandManager.literal("block")
                             .then(ClientCommandManager.argument("name", StringArgumentType.word()).executes(c -> {
                                 String n = StringArgumentType.getString(c, "name").trim();
-                                sendInfo(c.getSource(), addToBlacklist(n) ? "Blocked: " + n : "Already blocked.", Formatting.YELLOW);
-                                return 1;
+                                sendInfo(c.getSource(), addToBlacklist(n) ? "Blocked: " + n : "Already blocked.", Formatting.YELLOW); return 1;
                             })))
-                    .then(ClientCommandManager.literal("unblock")
-                            .then(ClientCommandManager.argument("name", StringArgumentType.word()).executes(c -> {
-                                String n = StringArgumentType.getString(c, "name").trim();
-                                sendInfo(c.getSource(), removeFromBlacklist(n) ? "Unblocked: " + n : "Not found.", Formatting.GREEN);
-                                return 1;
-                            })))
-                    .then(ClientCommandManager.literal("fake").executes(c -> { executeFakeSale(MinecraftClient.getInstance(), true); return 1; }))
+                    .then(ClientCommandManager.literal("fake").executes(c -> { enqueueFakeSale(); return 1; }))
                     .then(ClientCommandManager.literal("test").executes(c -> { executeFakeSale(MinecraftClient.getInstance(), false); return 1; })));
-
-            dispatcher.register(ClientCommandManager.literal("autoss")
-                    .then(ClientCommandManager.literal("on").executes(c -> {
-                        autoScreenshot = true; saveSettings();
-                        sendInfo(c.getSource(), "Auto-Screenshot: ON", Formatting.GREEN);
-                        return 1;
-                    }))
-                    .then(ClientCommandManager.literal("off").executes(c -> {
-                        autoScreenshot = false; saveSettings();
-                        sendInfo(c.getSource(), "Auto-Screenshot: OFF", Formatting.RED);
-                        return 1;
-                    })));
         });
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
             if (overlay) return message;
             String plain = message.getString();
             if (plain.startsWith("[Divar] ") && plain.contains(" just bought ")) {
-                saveTemplate(message);
-                if (autoScreenshot) screenshotDelayTicks = 3;
+                if (autoScreenshot) queueScreenshot(0L);
                 if (!masterEnabled || "OFF".equals(buyerMode)) return message;
                 String afterPrefix = plain.substring("[Divar] ".length());
                 int spaceIdx = afterPrefix.indexOf(' ');
@@ -203,43 +220,234 @@ public class DivarChangerClient implements ClientModInitializer {
             return message;
         });
     }
-
-    private static void executeFakeSale(MinecraftClient client, boolean allowScreenshot) {
-        if (client == null || client.player == null || client.getNetworkHandler() == null) return;
-        String target = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(null) : customBuyer;
-        client.player.sendMessage(buildDivarMessage(client.getNetworkHandler().getRegistryManager(), target), false);
-        if (allowScreenshot && autoScreenshot) screenshotDelayTicks = 3;
+// === END PART 1B ===
+    public static void onFrameStart() {
+        if (takeScreenshotThisFrame) spoofBalanceActive = true;
     }
 
-    private static MutableText buildDivarMessage(RegistryWrapper.WrapperLookup registryAccess, String targetName) {
-        try {
-            if (Files.exists(TEMPLATE_FILE)) {
-                MutableText saved = Text.Serialization.fromJson(Files.readString(TEMPLATE_FILE, StandardCharsets.UTF_8), registryAccess);
-                if (saved != null && saved.getString().startsWith("[Divar] ") && saved.getString().contains(" just bought ")) {
-                    String after = saved.getString().substring("[Divar] ".length());
-                    int idx = after.indexOf(' ');
-                    if (idx > 0) return replaceFirstInText(saved, after.substring(0, idx), targetName, new boolean[]{false});
-                }
+    public static void onFrameEnd() {
+        if (takeScreenshotThisFrame) {
+            takeScreenshotThisFrame = false;
+            spoofBalanceActive = false;
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client != null && client.getFramebuffer() != null) {
+                ScreenshotRecorder.saveScreenshot(client.runDirectory, client.getFramebuffer(), text -> {});
             }
+        }
+    }
+
+    public static MutableText transformScoreboardText(MutableText text) {
+        String plain = text.getString().trim();
+        if (plain.matches("^\\$[0-9,]+$")) {
+            try {
+                long realVal = Long.parseLong(plain.replace("$", "").replace(",", ""));
+                lastKnownRealBalance = realVal;
+                if (spoofBalanceActive && fakeBankOffset > 0) {
+                    String formatted = String.format(Locale.US, "$%,d", realVal + fakeBankOffset);
+                    Style st = text.getStyle();
+                    if (st.getColor() == null && !text.getSiblings().isEmpty()) st = text.getSiblings().get(0).getStyle();
+                    if (st.getColor() == null) st = Style.EMPTY.withColor(Formatting.GREEN);
+                    return Text.literal(formatted).setStyle(st);
+                }
+            } catch (Exception ignored) {}
+        }
+        return text;
+    }
+
+    static void enqueueFakeSale() {
+        pendingFakeSales++;
+        if (pendingFakeSales == 1 && fakeSaleCooldownTicks == 0) {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc != null && mc.player != null) {
+                pendingFakeSales = 0;
+                executeFakeSale(mc, true);
+                fakeSaleCooldownTicks = 6;
+            }
+        }
+    }
+
+    static void queueScreenshot(long priceToAdd) {
+        screenshotQueue.add(priceToAdd);
+        if (screenshotDelayTicks < 0) screenshotDelayTicks = 3;
+    }
+
+    static ProductEntry getSelectedProduct() {
+        if (products.isEmpty()) ensureDefaultProduct();
+        if (selectedProductIndex < 0 || selectedProductIndex >= products.size()) selectedProductIndex = 0;
+        return products.get(selectedProductIndex);
+    }
+
+    static void syncDraftFromSelected() {
+        ProductEntry sel = getSelectedProduct();
+        draftCount = sel.count;
+        draftPrice = sel.price;
+    }
+
+    static void executeFakeSale(MinecraftClient client, boolean allowScreenshot) {
+        if (client == null || client.player == null || client.getNetworkHandler() == null) return;
+        if (products.isEmpty()) ensureDefaultProduct();
+        int idx = (autoRotateProducts && products.size() > 1) ? RANDOM.nextInt(products.size()) : selectedProductIndex;
+        if (idx < 0 || idx >= products.size()) idx = 0;
+        ProductEntry entry = products.get(idx);
+
+        String target = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(null) : customBuyer;
+        client.player.sendMessage(buildDivarMessage(client.getNetworkHandler().getRegistryManager(), target, entry), false);
+        if (allowScreenshot && autoScreenshot) queueScreenshot(entry.price);
+    }
+
+    static MutableText buildDivarMessage(RegistryWrapper.WrapperLookup registryAccess, String targetName, ProductEntry entry) {
+        MutableText itemText = null;
+        try {
+            itemText = Text.Serialization.fromJson(entry.jsonText, registryAccess);
         } catch (Exception ignored) {}
+        if (itemText == null) itemText = Text.literal(entry.plainName).setStyle(Style.EMPTY.withColor(Formatting.YELLOW));
+
+        String priceStr = String.format(Locale.US, "$%,d.", entry.price);
         return Text.empty()
                 .append(Text.literal("[").setStyle(Style.EMPTY.withColor(Formatting.GRAY).withBold(true)))
                 .append(Text.literal("Divar").setStyle(Style.EMPTY.withColor(Formatting.WHITE).withBold(true)))
                 .append(Text.literal("]").setStyle(Style.EMPTY.withColor(Formatting.GRAY).withBold(true)))
                 .append(Text.literal(" " + targetName).setStyle(Style.EMPTY.withColor(0xF7A8D8).withBold(false)))
                 .append(Text.literal(" just bought ").setStyle(Style.EMPTY.withColor(0xE2F1FF).withBold(false)))
-                .append(Text.literal("x4 ").setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(false)))
-                .append(Text.literal("سیگار ").setStyle(Style.EMPTY.withColor(Formatting.YELLOW).withBold(false)))
-                .append(Text.literal("بهمن ").setStyle(Style.EMPTY.withColor(0xE87A24).withBold(false)))
-                .append(Text.literal("for ").setStyle(Style.EMPTY.withColor(0xE2F1FF).withBold(true)))
-                .append(Text.literal("$12.").setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(true)));
+                .append(Text.literal("x" + entry.count + " ").setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(false)))
+                .append(itemText)
+                .append(Text.literal(" for ").setStyle(Style.EMPTY.withColor(0xE2F1FF).withBold(true)))
+                .append(Text.literal(priceStr).setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(true)));
     }
 
-    private static void sendInfo(FabricClientCommandSource source, String text, Formatting color) {
+    static String addMainHandProduct(MinecraftClient client, int count, long price) {
+        if (client == null || client.player == null || client.getNetworkHandler() == null) return null;
+        ItemStack stack = client.player.getMainHandStack();
+        if (stack == null || stack.isEmpty()) return null;
+        Text itemName = stack.getName();
+        String plain = itemName.getString().trim();
+        if (plain.isEmpty()) return null;
+        String json = Text.Serialization.toJsonString(itemName, client.getNetworkHandler().getRegistryManager());
+        int cleanCount = Math.max(1, count);
+        long cleanPrice = Math.max(1L, price);
+
+        for (int i = 0; i < products.size(); i++) {
+            if (products.get(i).plainName.equalsIgnoreCase(plain)) {
+                products.set(i, new ProductEntry(plain, json, cleanCount, cleanPrice));
+                selectedProductIndex = i;
+                syncDraftFromSelected();
+                saveProducts(); saveSettings();
+                return plain;
+            }
+        }
+        products.add(new ProductEntry(plain, json, cleanCount, cleanPrice));
+        selectedProductIndex = products.size() - 1;
+        syncDraftFromSelected();
+        saveProducts(); saveSettings();
+        return plain;
+    }
+
+    static void deleteSelectedProduct() {
+        if (products.isEmpty()) return;
+        products.remove(selectedProductIndex);
+        if (products.isEmpty()) ensureDefaultProduct();
+        if (selectedProductIndex >= products.size()) selectedProductIndex = Math.max(0, products.size() - 1);
+        syncDraftFromSelected();
+        saveProducts(); saveSettings();
+    }
+
+    static void splitActiveHotbarSlotToTarget(MinecraftClient client) {
+        if (client == null || client.player == null || client.interactionManager == null || client.currentScreen != null) return;
+        int hotbarIdx = client.player.getInventory().selectedSlot;
+        if (hotbarIdx < 0 || hotbarIdx > 8) return;
+        int targetSlot = 36 + hotbarIdx;
+        int syncId = client.player.playerScreenHandler.syncId;
+        ItemStack current = client.player.getInventory().getStack(hotbarIdx);
+        int desired = Math.max(1, Math.min(64, getSelectedProduct().count));
+
+        if (!current.isEmpty()) {
+            int maxStack = current.getMaxCount();
+            int goal = Math.min(desired, maxStack);
+            int count = current.getCount();
+            if (count == goal) return;
+            if (count > goal) {
+                int destSlot = findMergeOrEmptySlot(client, current, targetSlot, count - goal);
+                if (destSlot == -1) return;
+                client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
+                for (int i = 0; i < goal; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
+                client.interactionManager.clickSlot(syncId, destSlot, 0, SlotActionType.PICKUP, client.player);
+                if (!client.player.playerScreenHandler.getCursorStack().isEmpty()) {
+                    client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
+                }
+                return;
+            }
+            int needed = goal - count;
+            int srcSlot = findMatchingSourceSlot(client, current, targetSlot, needed);
+            if (srcSlot == -1) return;
+            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+            for (int i = 0; i < needed; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
+            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+            return;
+        }
+
+        int srcSlot = findPullSourceSlot(client, targetSlot, desired);
+        if (srcSlot == -1) return;
+        ItemStack srcStack = client.player.playerScreenHandler.getSlot(srcSlot).getStack();
+        int goal = Math.min(desired, srcStack.getMaxCount());
+        client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+        if (srcStack.getCount() == goal) {
+            client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
+        } else {
+            for (int i = 0; i < goal; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
+            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+        }
+    }
+// === END PART 1C ===
+    static int findMergeOrEmptySlot(MinecraftClient client, ItemStack stack, int excludeSlot, int rem) {
+        for (int s = 9; s <= 35; s++) {
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && ItemStack.areItemsAndComponentsEqual(st, stack) && st.getCount() + rem <= st.getMaxCount()) return s;
+        }
+        for (int s = 9; s <= 35; s++) {
+            if (client.player.playerScreenHandler.getSlot(s).getStack().isEmpty()) return s;
+        }
+        for (int s = 36; s <= 44; s++) {
+            if (s != excludeSlot && client.player.playerScreenHandler.getSlot(s).getStack().isEmpty()) return s;
+        }
+        return -1;
+    }
+
+    static int findMatchingSourceSlot(MinecraftClient client, ItemStack target, int excludeSlot, int minNeeded) {
+        for (int s = 9; s <= 35; s++) {
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && ItemStack.areItemsAndComponentsEqual(st, target) && st.getCount() >= minNeeded) return s;
+        }
+        for (int s = 36; s <= 44; s++) {
+            if (s == excludeSlot) continue;
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && ItemStack.areItemsAndComponentsEqual(st, target) && st.getCount() >= minNeeded) return s;
+        }
+        return -1;
+    }
+
+    static int findPullSourceSlot(MinecraftClient client, int excludeSlot, int needed) {
+        String activeName = getSelectedProduct().plainName.toLowerCase(Locale.ROOT);
+        for (int s = 9; s <= 35; s++) {
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && st.getCount() >= needed && st.getName().getString().toLowerCase(Locale.ROOT).contains(activeName)) return s;
+        }
+        for (int s = 9; s <= 35; s++) {
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && st.getCount() >= needed) return s;
+        }
+        for (int s = 36; s <= 44; s++) {
+            if (s == excludeSlot) continue;
+            ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
+            if (!st.isEmpty() && st.getCount() > needed) return s;
+        }
+        return -1;
+    }
+
+    static void sendInfo(FabricClientCommandSource source, String text, Formatting color) {
         source.sendFeedback(Text.literal("[DV] ").formatted(color, Formatting.BOLD).append(Text.literal(text).formatted(Formatting.WHITE)));
     }
-// === END PART 2 ===
-    private static String getStickyRandomOnlinePlayer(String excludeBuyer) {
+
+    static String getStickyRandomOnlinePlayer(String excludeBuyer) {
         MinecraftClient client = MinecraftClient.getInstance();
         ClientPlayNetworkHandler handler = client.getNetworkHandler();
         if (handler == null) return customBuyer;
@@ -264,33 +472,34 @@ public class DivarChangerClient implements ClientModInitializer {
         for (String on : valid) if (excludeBuyer == null || !on.equalsIgnoreCase(excludeBuyer)) cand.add(on);
         if (cand.isEmpty()) return customBuyer;
         currentRandomBuyer = cand.get(RANDOM.nextInt(cand.size()));
-        remainingRandomUses = (6 + RANDOM.nextInt(17)) - 1;
+        int lo = Math.max(1, minRepeat);
+        int hi = Math.max(lo, maxRepeat);
+        remainingRandomUses = (lo + RANDOM.nextInt(hi - lo + 1)) - 1;
         saveSettings();
         return currentRandomBuyer;
     }
 
-    private static boolean isBlacklisted(String name) {
+    static boolean isBlacklisted(String name) {
         for (String b : blacklist) if (b.equalsIgnoreCase(name)) return true;
         return false;
     }
 
-    private static boolean addToBlacklist(String name) {
+    static boolean addToBlacklist(String name) {
         String clean = name.trim();
         if (clean.isEmpty() || isBlacklisted(clean)) return false;
         blacklist.add(clean);
         if (clean.equalsIgnoreCase(currentRandomBuyer)) { currentRandomBuyer = ""; remainingRandomUses = 0; saveSettings(); }
-        saveBlacklist();
-        return true;
+        saveBlacklist(); return true;
     }
 
-    private static boolean removeFromBlacklist(String name) {
+    static boolean removeFromBlacklist(String name) {
         for (int i = 0; i < blacklist.size(); i++) {
             if (blacklist.get(i).equalsIgnoreCase(name.trim())) { blacklist.remove(i); saveBlacklist(); return true; }
         }
         return false;
     }
 
-    private static boolean hasMavadforoshJob(PlayerListEntry entry) {
+    static boolean hasMavadforoshJob(PlayerListEntry entry) {
         StringBuilder sb = new StringBuilder();
         if (entry.getDisplayName() != null) sb.append(entry.getDisplayName().getString()).append(" ");
         Team t = entry.getScoreboardTeam();
@@ -302,7 +511,7 @@ public class DivarChangerClient implements ClientModInitializer {
         return low.contains("mavadforosh") || low.contains("mavad forosh");
     }
 
-    private static void resetTimer() {
+    static void resetTimer() {
         timerTicksRemaining = switch (timerPreset) {
             case 1 -> (120 + RANDOM.nextInt(181)) * 20;
             case 2 -> (180 + RANDOM.nextInt(241)) * 20;
@@ -311,18 +520,11 @@ public class DivarChangerClient implements ClientModInitializer {
         };
     }
 
-    private static String getTimerLabel() {
-        return switch (timerPreset) { case 1 -> "2-5 min"; case 2 -> "3-7 min"; case 3 -> "5-10 min"; default -> "OFF"; };
+    static String getTimerLabel() {
+        return switch (timerPreset) { case 1 -> "2-5m"; case 2 -> "3-7m"; case 3 -> "5-10m"; default -> "OFF"; };
     }
 
-    private static void saveTemplate(Text msg) {
-        try {
-            ClientPlayNetworkHandler h = MinecraftClient.getInstance().getNetworkHandler();
-            if (h != null) Files.writeString(TEMPLATE_FILE, Text.Serialization.toJsonString(msg, h.getRegistryManager()), StandardCharsets.UTF_8);
-        } catch (Exception ignored) {}
-    }
-
-    private static MutableText replaceFirstInText(Text text, String target, String rep, boolean[] done) {
+    static MutableText replaceFirstInText(Text text, String target, String rep, boolean[] done) {
         MutableText res = text.copyContentOnly().setStyle(text.getStyle());
         String s = res.getString();
         if (!done[0] && s.contains(target)) {
@@ -334,7 +536,38 @@ public class DivarChangerClient implements ClientModInitializer {
         return res;
     }
 
-    private static void loadSettings() {
+    static void ensureDefaultProduct() {
+        String defJson = "{\"extra\":[{\"color\":\"yellow\",\"text\":\"سیگار \"},{\"color\":\"#E87A24\",\"text\":\"بهمن\"}],\"text\":\"\"}";
+        products.add(new ProductEntry("سیگار بهمن", defJson, 4, 12L));
+    }
+
+    static void loadProducts() {
+        products.clear();
+        try {
+            if (Files.exists(PRODUCTS_FILE)) {
+                for (String line : Files.readAllLines(PRODUCTS_FILE, StandardCharsets.UTF_8)) {
+                    String[] parts = line.split("\\|\\|\\|", 4);
+                    if (parts.length == 4) {
+                        products.add(new ProductEntry(parts[0], parts[3], Integer.parseInt(parts[1]), Long.parseLong(parts[2])));
+                    } else if (parts.length == 2) {
+                        products.add(new ProductEntry(parts[0], parts[1], 4, 12L));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        if (products.isEmpty()) { ensureDefaultProduct(); saveProducts(); }
+        if (selectedProductIndex >= products.size()) selectedProductIndex = 0;
+    }
+
+    static void saveProducts() {
+        try {
+            List<String> lines = new ArrayList<>();
+            for (ProductEntry p : products) lines.add(p.plainName + "|||" + p.count + "|||" + p.price + "|||" + p.jsonText);
+            Files.write(PRODUCTS_FILE, lines, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {}
+    }
+
+    static void loadSettings() {
         try {
             if (Files.exists(SETTINGS_FILE)) {
                 Properties p = new Properties();
@@ -343,30 +576,42 @@ public class DivarChangerClient implements ClientModInitializer {
                 masterEnabled = Boolean.parseBoolean(p.getProperty("masterEnabled", "true"));
                 buyerMode = p.getProperty("buyerMode", "RANDOM");
                 quickFakeEnabled = Boolean.parseBoolean(p.getProperty("quickFakeEnabled", "true"));
+                split4xEnabled = Boolean.parseBoolean(p.getProperty("split4xEnabled", "true"));
                 autoScreenshot = Boolean.parseBoolean(p.getProperty("autoScreenshot", "false"));
+                autoRotateProducts = Boolean.parseBoolean(p.getProperty("autoRotateProducts", "false"));
                 timerPreset = Integer.parseInt(p.getProperty("timerPreset", "0"));
+                minRepeat = Integer.parseInt(p.getProperty("minRepeat", "6"));
+                maxRepeat = Integer.parseInt(p.getProperty("maxRepeat", "22"));
+                selectedProductIndex = Integer.parseInt(p.getProperty("selectedProductIndex", "0"));
+                fakeBankOffset = Long.parseLong(p.getProperty("fakeBankOffset", "0"));
                 currentRandomBuyer = p.getProperty("currentRandomBuyer", "");
                 remainingRandomUses = Integer.parseInt(p.getProperty("remainingRandomUses", "0"));
             }
         } catch (Exception ignored) {}
     }
 
-    private static void saveSettings() {
+    static void saveSettings() {
         try {
             Properties p = new Properties();
             p.setProperty("customBuyer", customBuyer);
             p.setProperty("masterEnabled", Boolean.toString(masterEnabled));
             p.setProperty("buyerMode", buyerMode);
             p.setProperty("quickFakeEnabled", Boolean.toString(quickFakeEnabled));
+            p.setProperty("split4xEnabled", Boolean.toString(split4xEnabled));
             p.setProperty("autoScreenshot", Boolean.toString(autoScreenshot));
+            p.setProperty("autoRotateProducts", Boolean.toString(autoRotateProducts));
             p.setProperty("timerPreset", Integer.toString(timerPreset));
+            p.setProperty("minRepeat", Integer.toString(minRepeat));
+            p.setProperty("maxRepeat", Integer.toString(maxRepeat));
+            p.setProperty("selectedProductIndex", Integer.toString(selectedProductIndex));
+            p.setProperty("fakeBankOffset", Long.toString(fakeBankOffset));
             p.setProperty("currentRandomBuyer", currentRandomBuyer);
             p.setProperty("remainingRandomUses", Integer.toString(remainingRandomUses));
             try (OutputStream out = Files.newOutputStream(SETTINGS_FILE)) { p.store(out, "DivarChanger"); }
         } catch (Exception ignored) {}
     }
 
-    private static void loadBlacklist() {
+    static void loadBlacklist() {
         try {
             blacklist.clear();
             if (Files.exists(BLACKLIST_FILE)) {
@@ -377,171 +622,9 @@ public class DivarChangerClient implements ClientModInitializer {
         } catch (Exception ignored) {}
     }
 
-    private static void saveBlacklist() {
+    static void saveBlacklist() {
         try { Files.write(BLACKLIST_FILE, blacklist, StandardCharsets.UTF_8); } catch (Exception ignored) {}
     }
-// === END PART 3 ===
-    public static class DivarConfigScreen extends Screen {
-        private final Screen parent;
-        private TextFieldWidget customBuyerField;
-        private TextFieldWidget blacklistInputField;
-        private int blacklistPage = 0;
-
-        public DivarConfigScreen(Screen parent) {
-            super(Text.literal("DivarChanger Control Panel"));
-            this.parent = parent;
-        }
-
-        @Override
-        protected void init() {
-            this.clearChildren();
-            int cx = this.width / 2, cy = this.height / 2;
-            int cardW = 384, cardH = 228;
-            int left = cx - cardW / 2, top = cy - cardH / 2, right = left + cardW;
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("✕").formatted(Formatting.RED, Formatting.BOLD), b -> this.close())
-                    .dimensions(right - 22, top + 4, 18, 16).build());
-
-            int lx = left + 8, cw = 166;
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Mod: ").formatted(Formatting.WHITE)
-                    .append(Text.literal(masterEnabled ? "ON" : "OFF").formatted(masterEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                    b -> { masterEnabled = !masterEnabled; saveSettings(); this.init(); }).dimensions(lx, top + 27, cw, 18).build());
-
-            Formatting mc = "RANDOM".equals(buyerMode) ? Formatting.AQUA : ("CUSTOM".equals(buyerMode) ? Formatting.LIGHT_PURPLE : Formatting.GRAY);
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Mode: ").formatted(Formatting.WHITE)
-                    .append(Text.literal("RANDOM".equals(buyerMode) ? "RANDOM (6-22x)" : buyerMode).formatted(mc, Formatting.BOLD)),
-                    b -> { buyerMode = "RANDOM".equals(buyerMode) ? "CUSTOM" : ("CUSTOM".equals(buyerMode) ? "OFF" : "RANDOM"); saveSettings(); this.init(); })
-                    .dimensions(lx, top + 48, cw, 18).build());
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Quick Fake: ").formatted(Formatting.WHITE)
-                    .append(Text.literal(quickFakeEnabled ? "ON" : "OFF").formatted(quickFakeEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                    b -> { quickFakeEnabled = !quickFakeEnabled; saveSettings(); this.init(); }).dimensions(lx, top + 69, cw, 18).build());
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Auto SS: ").formatted(Formatting.WHITE)
-                    .append(Text.literal(autoScreenshot ? "ON" : "OFF").formatted(autoScreenshot ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                    b -> { autoScreenshot = !autoScreenshot; saveSettings(); this.init(); }).dimensions(lx, top + 90, cw, 18).build());
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Timer: ").formatted(Formatting.WHITE)
-                    .append(Text.literal(getTimerLabel()).formatted(timerPreset > 0 ? Formatting.GOLD : Formatting.GRAY, Formatting.BOLD)),
-                    b -> { timerPreset = (timerPreset + 1) % 4; resetTimer(); saveSettings(); this.init(); }).dimensions(lx, top + 111, cw, 18).build());
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Test").formatted(Formatting.YELLOW),
-                    b -> executeFakeSale(MinecraftClient.getInstance(), false)).dimensions(lx, top + 134, 80, 18).build());
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Fake Sale").formatted(Formatting.AQUA, Formatting.BOLD),
-                    b -> { MinecraftClient m = MinecraftClient.getInstance(); m.setScreen(null); executeFakeSale(m, true); })
-                    .dimensions(lx + 86, top + 134, 80, 18).build());
-
-            int rx = left + 184;
-            this.customBuyerField = new TextFieldWidget(this.textRenderer, rx, top + 36, 192, 16, Text.literal("Custom Buyer"));
-            this.customBuyerField.setMaxLength(24);
-            this.customBuyerField.setText(customBuyer);
-            this.customBuyerField.setChangedListener(v -> { if (!v.trim().isEmpty()) { customBuyer = v.trim(); saveSettings(); } });
-            this.addDrawableChild(this.customBuyerField);
-
-            this.blacklistInputField = new TextFieldWidget(this.textRenderer, rx, top + 66, 148, 16, Text.literal("Blacklist Name"));
-            this.blacklistInputField.setMaxLength(24);
-            this.addDrawableChild(this.blacklistInputField);
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("+ Add").formatted(Formatting.GREEN, Formatting.BOLD), b -> addBl())
-                    .dimensions(rx + 152, top + 66, 40, 16).build());
-
-            int pages = Math.max(1, (int) Math.ceil(blacklist.size() / 6.0));
-            if (blacklistPage >= pages) blacklistPage = pages - 1;
-            int start = blacklistPage * 6;
-            for (int i = 0; i < 6 && (start + i) < blacklist.size(); i++) {
-                String bn = blacklist.get(start + i);
-                this.addDrawableChild(ButtonWidget.builder(Text.literal("✕ " + bn).setStyle(Style.EMPTY.withColor(0xFF7675)),
-                        b -> { removeFromBlacklist(bn); this.init(); }).dimensions(rx + ((i % 2) * 98), top + 86 + ((i / 2) * 18), 94, 16).build());
-            }
-
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> { if (blacklistPage > 0) { blacklistPage--; this.init(); } })
-                    .dimensions(rx, top + 141, 22, 14).build());
-            this.addDrawableChild(ButtonWidget.builder(Text.literal(">"), b -> { if (blacklistPage < Math.max(0, (blacklist.size() - 1) / 6)) { blacklistPage++; this.init(); } })
-                    .dimensions(rx + 170, top + 141, 22, 14).build());
-        }
-
-        private void addBl() {
-            if (this.blacklistInputField == null) return;
-            String v = this.blacklistInputField.getText().trim();
-            if (!v.isEmpty()) {
-                addToBlacklist(v);
-                this.blacklistInputField.setText("");
-                blacklistPage = Math.min(blacklistPage, Math.max(0, (blacklist.size() - 1) / 6));
-                this.init();
-            }
-        }
-
-        @Override
-        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-            if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) && this.blacklistInputField != null && this.blacklistInputField.isFocused()) {
-                addBl();
-                return true;
-            }
-            return super.keyPressed(keyCode, scanCode, modifiers);
-        }
-
-        @Override
-        public void renderBackground(DrawContext ctx, int mx, int my, float d) {
-            super.renderBackground(ctx, mx, my, d);
-            int left = this.width / 2 - 192, top = this.height / 2 - 114, right = left + 384, bottom = top + 228;
-            ctx.fill(left, top, right, bottom, 0xEB131720);
-            ctx.fill(left, top, right, top + 2, 0xFF5CE6FF);
-            ctx.drawBorder(left, top, 384, 228, 0xFF2D3748);
-            ctx.fill(left + 6, top + 23, right - 6, top + 24, 0xFF2D3748);
-            ctx.fill(left + 179, top + 26, left + 180, top + 157, 0xFF2D3748);
-            ctx.fill(left + 8, top + 160, right - 8, bottom - 6, 0xFF0C0F16);
-            ctx.drawBorder(left + 8, top + 160, 368, 62, masterEnabled ? 0xFF1F4E5F : 0xFF4A202A);
-        }
-
-        @Override
-        public void render(DrawContext ctx, int mx, int my, float d) {
-            super.render(ctx, mx, my, d);
-            int left = this.width / 2 - 192, top = this.height / 2 - 114, rx = left + 184, sx = left + 14, sy = top + 164;
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("DIVAR CHANGER").setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(true)), left + 10, top + 8, 0xFFFFFF);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("• Control Panel").formatted(Formatting.GRAY), left + 94, top + 8, 0xAAAAAA);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("Custom Buyer Name:").formatted(Formatting.GRAY), rx, top + 26, 0xCCCCCC);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("Blacklist (Tap to remove):").formatted(Formatting.GRAY), rx, top + 56, 0xCCCCCC);
-            int pages = Math.max(1, (int) Math.ceil(blacklist.size() / 6.0));
-            ctx.drawCenteredTextWithShadow(this.textRenderer, Text.literal("Page " + (blacklistPage + 1) + "/" + pages).formatted(Formatting.GRAY), rx + 96, top + 144, 0xAAAAAA);
-
-            boolean act = masterEnabled && !"OFF".equals(buyerMode);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("STATUS OVERVIEW: ").setStyle(Style.EMPTY.withColor(0x5CE6FF).withBold(true))
-                    .append(Text.literal(act ? "● SYSTEM ACTIVE" : (masterEnabled ? "● STANDBY (MODE OFF)" : "● SYSTEM DISABLED"))
-                            .formatted(act ? Formatting.GREEN : (masterEnabled ? Formatting.YELLOW : Formatting.RED), Formatting.BOLD)), sx, sy, 0xFFFFFF);
-
-            boolean eq = masterEnabled && quickFakeEnabled;
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("Mod: ").formatted(Formatting.GRAY)
-                    .append(Text.literal(masterEnabled ? "ON" : "OFF").formatted(masterEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD))
-                    .append(Text.literal(" | Mode: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal(buyerMode).formatted("RANDOM".equals(buyerMode) ? Formatting.AQUA : ("CUSTOM".equals(buyerMode) ? Formatting.LIGHT_PURPLE : Formatting.RED), Formatting.BOLD))
-                    .append(Text.literal(" | QuickFake: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal(eq ? "ON" : "OFF").formatted(eq ? Formatting.GREEN : Formatting.RED, Formatting.BOLD))
-                    .append(Text.literal(" | AutoSS: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal(autoScreenshot ? "ON" : "OFF").formatted(autoScreenshot ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)), sx, sy + 13, 0xFFFFFF);
-
-            boolean et = masterEnabled && timerPreset > 0;
-            String ts = et ? getTimerLabel() + (timerTicksRemaining > 0 ? String.format(" (%d:%02d)", (timerTicksRemaining / 20) / 60, (timerTicksRemaining / 20) % 60) : "") : "OFF";
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("Timer: ").formatted(Formatting.GRAY)
-                    .append(Text.literal(ts).formatted(et ? Formatting.GOLD : Formatting.RED, Formatting.BOLD))
-                    .append(Text.literal(" | Blacklist: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal(blacklist.size() + " Blocked").formatted(blacklist.isEmpty() ? Formatting.GRAY : Formatting.YELLOW, Formatting.BOLD))
-                    .append(Text.literal(" | Anti-Mavadforosh: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal("ON").formatted(Formatting.GREEN, Formatting.BOLD)), sx, sy + 26, 0xFFFFFF);
-
-            String ti = (!masterEnabled || "OFF".equals(buyerMode)) ? "None (Disabled)" : ("RANDOM".equals(buyerMode)
-                    ? ((!currentRandomBuyer.isEmpty() && remainingRandomUses > 0) ? currentRandomBuyer + " (" + remainingRandomUses + " left)" : "Auto Online (6-22x)") : customBuyer + " (Custom)");
-            boolean hs = Files.exists(TEMPLATE_FILE);
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal("Buyer: ").formatted(Formatting.GRAY)
-                    .append(Text.literal(ti).setStyle(Style.EMPTY.withColor(0xF7A8D8)))
-                    .append(Text.literal(" | Colors: ").formatted(Formatting.DARK_GRAY))
-                    .append(Text.literal(hs ? "Synced ✓" : "Default").formatted(hs ? Formatting.GREEN : Formatting.YELLOW, Formatting.BOLD)), sx, sy + 39, 0xFFFFFF);
-        }
-
-        @Override
-        public void close() {
-            if (this.client != null) this.client.setScreen(this.parent);
-        }
-    }
 }
-// === END PART 4 (FINAL) ===
+// === END PART 1D (FINAL) ===
+                
