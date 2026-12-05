@@ -12,7 +12,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Team.class)
 public class TeamMixin {
-    @Inject(method = "decorateName", at = @At("RETURN"), cancellable = true)
+    @Inject(
+            method = "decorateName(Lnet/minecraft/scoreboard/AbstractTeam;Lnet/minecraft/text/Text;)Lnet/minecraft/text/MutableText;",
+            at = @At("RETURN"),
+            cancellable = true
+    )
     private static void onDecorateName(AbstractTeam team, Text name, CallbackInfoReturnable<MutableText> cir) {
         MutableText original = cir.getReturnValue();
         if (original != null) {
