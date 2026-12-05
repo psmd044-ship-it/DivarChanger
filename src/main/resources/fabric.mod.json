@@ -1,15 +1,20 @@
 {
   "schemaVersion": 1,
   "id": "divarchanger",
-  "version": "1.0.0",
+  "version": "${version}",
   "name": "DivarChanger",
-  "description": "Replaces buyer name in [Divar] messages client-side.",
+  "description": "Custom Divar buyer, invisible bank spoof, product manager, and hotbar splitter.",
+  "authors": ["Parsa"],
+  "license": "MIT",
   "environment": "client",
   "entrypoints": {
     "client": [
       "com.divarchanger.DivarChangerClient"
     ]
   },
+  "mixins": [
+    "divarchanger.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.16.0",
     "minecraft": "~1.21.1",
