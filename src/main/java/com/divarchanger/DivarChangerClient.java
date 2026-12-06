@@ -81,7 +81,6 @@ public class DivarChangerClient implements ClientModInitializer {
 
     static String currentRandomBuyer = "";
     static int remainingRandomUses = 0;
-    static int missingBuyerTicks = 0;
     static final List<String> blacklist = new ArrayList<>();
     static final List<ProductEntry> products = new ArrayList<>();
 
@@ -234,7 +233,7 @@ public class DivarChangerClient implements ClientModInitializer {
                 int spaceIdx = afterPrefix.indexOf(' ');
                 if (spaceIdx > 0) {
                     String oldBuyer = afterPrefix.substring(0, spaceIdx);
-                    String rep = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(oldBuyer, false) : customBuyer;
+                    String rep = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(oldBuyer) : customBuyer;
                     return replaceFirstInText(message, oldBuyer, rep, new boolean[]{false});
                 }
             }
@@ -334,7 +333,7 @@ public class DivarChangerClient implements ClientModInitializer {
         if (idx < 0 || idx >= products.size()) idx = 0;
         ProductEntry entry = products.get(idx);
 
-        String target = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(null, true) : customBuyer;
+        String target = "RANDOM".equals(buyerMode) ? getStickyRandomOnlinePlayer(null) : customBuyer;
         client.player.sendMessage(buildDivarMessage(client.getNetworkHandler().getRegistryManager(), target, entry), false);
         if (allowScreenshot && autoScreenshot) queueScreenshot(entry.price);
     }
@@ -503,16 +502,12 @@ public class DivarChangerClient implements ClientModInitializer {
         source.sendFeedback(Text.literal("[DV] ").formatted(color, Formatting.BOLD).append(Text.literal(text).formatted(Formatting.WHITE)));
     }
 
-    static String getStickyRandomOnlinePlayer(String excludeBuyer, boolean consumeUse) {
+    static String getStickyRandomOnlinePlayer(String excludeBuyer) {
         MinecraftClient client = MinecraftClient.getInstance();
         ClientPlayNetworkHandler handler = client.getNetworkHandler();
         if (handler == null) return customBuyer;
         String self = client.getSession().getUsername();
         String pName = (client.player != null) ? client.player.getName().getString() : "";
-        int lo = Math.max(1, minRepeat);
-        int hi = Math.max(lo, maxRepeat);
-        if (remainingRandomUses > hi) remainingRandomUses = hi;
-
         List<String> valid = new ArrayList<>();
         for (PlayerListEntry e : handler.getPlayerList()) {
             if (e.getProfile() == null) continue;
@@ -521,41 +516,20 @@ public class DivarChangerClient implements ClientModInitializer {
             if (isBlacklisted(n) || hasMavadforoshJob(e)) continue;
             valid.add(n);
         }
-
-        if (!currentRandomBuyer.isEmpty() && remainingRandomUses > 0 && !isBlacklisted(currentRandomBuyer)
-                && !currentRandomBuyer.equalsIgnoreCase(self) && !currentRandomBuyer.equalsIgnoreCase(pName)) {
-            if (excludeBuyer != null && currentRandomBuyer.equalsIgnoreCase(excludeBuyer)) {
-                for (String on : valid) {
-                    if (!on.equalsIgnoreCase(excludeBuyer)) return on;
-                }
-                return customBuyer;
-            }
-            boolean foundOnline = false;
-            for (String on : valid) {
-                if (on.equalsIgnoreCase(currentRandomBuyer)) { foundOnline = true; break; }
-            }
-            if (foundOnline || missingBuyerTicks < 15) {
-                missingBuyerTicks = foundOnline ? 0 : (missingBuyerTicks + 1);
-                if (consumeUse) {
-                    remainingRandomUses--;
-                    saveSettings();
-                }
-                return currentRandomBuyer;
-            }
-        }
-
         if (valid.isEmpty()) return customBuyer;
-        List<String> cand = new ArrayList<>();
-        for (String on : valid) {
-            if ((excludeBuyer == null || !on.equalsIgnoreCase(excludeBuyer)) && !on.equalsIgnoreCase(currentRandomBuyer)) {
-                cand.add(on);
+        if (!currentRandomBuyer.isEmpty() && remainingRandomUses > 0 && !isBlacklisted(currentRandomBuyer)
+                && (excludeBuyer == null || !currentRandomBuyer.equalsIgnoreCase(excludeBuyer))) {
+            for (String on : valid) {
+                if (on.equalsIgnoreCase(currentRandomBuyer)) { remainingRandomUses--; saveSettings(); return on; }
             }
         }
-        if (cand.isEmpty()) cand.addAll(valid);
+        List<String> cand = new ArrayList<>();
+        for (String on : valid) if (excludeBuyer == null || !on.equalsIgnoreCase(excludeBuyer)) cand.add(on);
+        if (cand.isEmpty()) return customBuyer;
         currentRandomBuyer = cand.get(RANDOM.nextInt(cand.size()));
-        missingBuyerTicks = 0;
-        int totalUses = lo + RANDOM.nextInt(hi - lo + 1);
-        remainingRandomUses = consumeUse ? Math.max(0, totalUses - 1) : totalUses;
+        int lo = Math.max(1, minRepeat);
+        int hi = Math.max(lo, maxRepeat);
+        remainingRandomUses = (lo + RANDOM.nextInt(hi - lo + 1)) - 1;
         saveSettings();
         return currentRandomBuyer;
     }
@@ -708,3 +682,4 @@ public class DivarChangerClient implements ClientModInitializer {
     }
 }
 // === END PART 1D (FINAL) ===
+    
