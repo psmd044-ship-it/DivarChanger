@@ -67,7 +67,7 @@ public class DivarChangerClient implements ClientModInitializer {
     static String buyerMode = "RANDOM";
     static boolean quickFakeEnabled = true;
     static boolean split4xEnabled = true;
-    static boolean autoScreenshot = false;
+    static boolean autoScreenshot = true;
     static boolean autoRotateProducts = false;
     static int timerPreset = 0;
     static int minRepeat = 6;
@@ -90,9 +90,13 @@ public class DivarChangerClient implements ClientModInitializer {
     static int screenshotDelayTicks = -1;
     static boolean takeScreenshotThisFrame = false;
     public static boolean spoofBalanceActive = false;
+    public static boolean renderingScoreboard = false;
 
     static int timerTicksRemaining = -1;
     static boolean pendingOpenMenu = false;
+    static final List<int[]> clickQueue = new ArrayList<>();
+    static int clickDelayTicks = 0;
+    static long lastKeyMs = 0;
 // === END PART 1A ===
     @Override
     public void onInitializeClient() {
@@ -116,13 +120,34 @@ public class DivarChangerClient implements ClientModInitializer {
                 return;
             }
             while (openMenuKey.wasPressed()) {
-                client.setScreen(new DivarConfigScreen(client.currentScreen));
+                if (System.currentTimeMillis() - lastKeyMs > 120) {
+                    lastKeyMs = System.currentTimeMillis();
+                    client.setScreen(new DivarConfigScreen(client.currentScreen));
+                }
             }
             while (quickFakeKey.wasPressed()) {
-                if (masterEnabled && quickFakeEnabled && client.player != null) enqueueFakeSale();
+                if (System.currentTimeMillis() - lastKeyMs > 120 && masterEnabled && quickFakeEnabled && client.player != null) {
+                    lastKeyMs = System.currentTimeMillis();
+                    enqueueFakeSale();
+                }
             }
             while (split4xKey.wasPressed()) {
-                if (masterEnabled && split4xEnabled && client.player != null) splitActiveHotbarSlotToTarget(client);
+                if (System.currentTimeMillis() - lastKeyMs > 120 && client.player != null) {
+                    lastKeyMs = System.currentTimeMillis();
+                    splitActiveHotbarSlotToTarget(client);
+                }
+            }
+
+            if (client.currentScreen != null) {
+                clickQueue.clear();
+            } else if (!clickQueue.isEmpty() && client.player != null && client.interactionManager != null) {
+                if (clickDelayTicks > 0) {
+                    clickDelayTicks--;
+                } else {
+                    int[] act = clickQueue.remove(0);
+                    client.interactionManager.clickSlot(client.player.playerScreenHandler.syncId, act[0], act[1], SlotActionType.PICKUP, client.player);
+                    clickDelayTicks = 2;
+                }
             }
 
             if (fakeSaleCooldownTicks > 0) {
@@ -139,22 +164,15 @@ public class DivarChangerClient implements ClientModInitializer {
                 screenshotDelayTicks = -1;
                 if (!screenshotQueue.isEmpty()) {
                     long priceToAdd = screenshotQueue.remove(0);
-                    if (priceToAdd > 0) {
-                        fakeBankOffset += priceToAdd;
-                        saveSettings();
-                    }
+                    if (priceToAdd > 0) { fakeBankOffset += priceToAdd; saveSettings(); }
                     takeScreenshotThisFrame = true;
                     if (!screenshotQueue.isEmpty()) screenshotDelayTicks = 5;
                 }
             }
 
             if (masterEnabled && timerPreset > 0 && client.player != null && client.world != null) {
-                if (timerTicksRemaining > 0) {
-                    timerTicksRemaining--;
-                } else {
-                    enqueueFakeSale();
-                    resetTimer();
-                }
+                if (timerTicksRemaining > 0) timerTicksRemaining--;
+                else { enqueueFakeSale(); resetTimer(); }
             }
         });
 
@@ -162,6 +180,8 @@ public class DivarChangerClient implements ClientModInitializer {
             dispatcher.register(ClientCommandManager.literal("dv")
                     .executes(c -> { pendingOpenMenu = true; return 1; })
                     .then(ClientCommandManager.literal("menu").executes(c -> { pendingOpenMenu = true; return 1; }))
+                    .then(ClientCommandManager.literal("split").executes(c -> { splitActiveHotbarSlotToTarget(MinecraftClient.getInstance()); return 1; }))
+                    .then(ClientCommandManager.literal("spilit").executes(c -> { splitActiveHotbarSlotToTarget(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("additem")
                             .executes(c -> {
                                 String added = addMainHandProduct(MinecraftClient.getInstance(), draftCount, draftPrice);
@@ -221,7 +241,30 @@ public class DivarChangerClient implements ClientModInitializer {
         });
     }
 // === END PART 1B ===
+    public static void handleRawKeyPress(int key, int scancode) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.player == null || client.currentScreen != null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastKeyMs < 120) return;
+
+        if (openMenuKey != null && openMenuKey.matchesKey(key, scancode)) {
+            lastKeyMs = now;
+            client.setScreen(new DivarConfigScreen(null));
+            return;
+        }
+        if (quickFakeKey != null && quickFakeKey.matchesKey(key, scancode)) {
+            lastKeyMs = now;
+            if (masterEnabled && quickFakeEnabled) enqueueFakeSale();
+            return;
+        }
+        if (split4xKey != null && split4xKey.matchesKey(key, scancode)) {
+            lastKeyMs = now;
+            splitActiveHotbarSlotToTarget(client);
+        }
+    }
+
     public static void onFrameStart() {
+        renderingScoreboard = false;
         if (takeScreenshotThisFrame) spoofBalanceActive = true;
     }
 
@@ -236,22 +279,31 @@ public class DivarChangerClient implements ClientModInitializer {
         }
     }
 
-    public static MutableText transformScoreboardText(MutableText text) {
-        String plain = text.getString().trim();
-        if (plain.matches("^\\$[0-9,]+$")) {
+    public static Text transformScoreboardText(Text text) {
+        String raw = text.getString();
+        String stripped = Formatting.strip(raw);
+        if (stripped == null) return text;
+        String clean = stripped.trim();
+        if (clean.matches("^\\$[0-9,]+$")) {
             try {
-                long realVal = Long.parseLong(plain.replace("$", "").replace(",", ""));
+                long realVal = Long.parseLong(clean.replace("$", "").replace(",", ""));
                 lastKnownRealBalance = realVal;
                 if (spoofBalanceActive && fakeBankOffset > 0) {
                     String formatted = String.format(Locale.US, "$%,d", realVal + fakeBankOffset);
-                    Style st = text.getStyle();
-                    if (st.getColor() == null && !text.getSiblings().isEmpty()) st = text.getSiblings().get(0).getStyle();
-                    if (st.getColor() == null) st = Style.EMPTY.withColor(Formatting.GREEN);
-                    return Text.literal(formatted).setStyle(st);
+                    return Text.literal(formatted).setStyle(findFirstStyle(text));
                 }
             } catch (Exception ignored) {}
         }
         return text;
+    }
+
+    private static Style findFirstStyle(Text text) {
+        if (text.getStyle() != null && text.getStyle().getColor() != null) return text.getStyle();
+        for (Text sib : text.getSiblings()) {
+            Style s = findFirstStyle(sib);
+            if (s.getColor() != null) return s;
+        }
+        return Style.EMPTY.withColor(Formatting.GREEN);
     }
 
     static void enqueueFakeSale() {
@@ -297,9 +349,7 @@ public class DivarChangerClient implements ClientModInitializer {
 
     static MutableText buildDivarMessage(RegistryWrapper.WrapperLookup registryAccess, String targetName, ProductEntry entry) {
         MutableText itemText = null;
-        try {
-            itemText = Text.Serialization.fromJson(entry.jsonText, registryAccess);
-        } catch (Exception ignored) {}
+        try { itemText = Text.Serialization.fromJson(entry.jsonText, registryAccess); } catch (Exception ignored) {}
         if (itemText == null) itemText = Text.literal(entry.plainName).setStyle(Style.EMPTY.withColor(Formatting.YELLOW));
 
         String priceStr = String.format(Locale.US, "$%,d.", entry.price);
@@ -351,54 +401,80 @@ public class DivarChangerClient implements ClientModInitializer {
         saveProducts(); saveSettings();
     }
 
+    static int getTargetSplitCount(ItemStack sample) {
+        if (sample != null && !sample.isEmpty()) {
+            String itemName = sample.getName().getString().trim().toLowerCase(Locale.ROOT);
+            for (ProductEntry p : products) {
+                if (itemName.contains(p.plainName.toLowerCase(Locale.ROOT))) {
+                    return Math.max(1, Math.min(64, p.count));
+                }
+            }
+        }
+        return Math.max(1, Math.min(64, getSelectedProduct().count));
+    }
+
     static void splitActiveHotbarSlotToTarget(MinecraftClient client) {
-        if (client == null || client.player == null || client.interactionManager == null || client.currentScreen != null) return;
+        if (client == null || client.player == null || client.interactionManager == null) return;
+        if (!masterEnabled || !split4xEnabled) {
+            client.player.sendMessage(Text.literal("[DV] ").formatted(Formatting.RED, Formatting.BOLD)
+                    .append(Text.literal("Mod ya Split dar panel khamoosh ast!").formatted(Formatting.WHITE)), false);
+            return;
+        }
+        if (client.currentScreen != null || !clickQueue.isEmpty()) return;
         int hotbarIdx = client.player.getInventory().selectedSlot;
         if (hotbarIdx < 0 || hotbarIdx > 8) return;
         int targetSlot = 36 + hotbarIdx;
-        int syncId = client.player.playerScreenHandler.syncId;
         ItemStack current = client.player.getInventory().getStack(hotbarIdx);
-        int desired = Math.max(1, Math.min(64, getSelectedProduct().count));
 
         if (!current.isEmpty()) {
-            int maxStack = current.getMaxCount();
-            int goal = Math.min(desired, maxStack);
+            int desired = getTargetSplitCount(current);
+            int goal = Math.min(desired, current.getMaxCount());
             int count = current.getCount();
             if (count == goal) return;
             if (count > goal) {
                 int destSlot = findMergeOrEmptySlot(client, current, targetSlot, count - goal);
-                if (destSlot == -1) return;
-                client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
-                for (int i = 0; i < goal; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
-                client.interactionManager.clickSlot(syncId, destSlot, 0, SlotActionType.PICKUP, client.player);
-                if (!client.player.playerScreenHandler.getCursorStack().isEmpty()) {
-                    client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
+                if (destSlot == -1) {
+                    client.player.sendMessage(Text.literal("[DV] ").formatted(Formatting.YELLOW, Formatting.BOLD)
+                            .append(Text.literal("Jaye khali dar inventory baraye baghie nist.").formatted(Formatting.WHITE)), false);
+                    return;
                 }
+                clickQueue.add(new int[]{targetSlot, 0});
+                for (int i = 0; i < goal; i++) clickQueue.add(new int[]{targetSlot, 1});
+                clickQueue.add(new int[]{destSlot, 0});
                 return;
             }
             int needed = goal - count;
             int srcSlot = findMatchingSourceSlot(client, current, targetSlot, needed);
-            if (srcSlot == -1) return;
-            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
-            for (int i = 0; i < needed; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
-            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+            if (srcSlot == -1) {
+                client.player.sendMessage(Text.literal("[DV] ").formatted(Formatting.YELLOW, Formatting.BOLD)
+                        .append(Text.literal("Tedad kamtar az " + goal + " ta ast (" + count + ") - joda nashod.").formatted(Formatting.WHITE)), false);
+                return;
+            }
+            clickQueue.add(new int[]{srcSlot, 0});
+            for (int i = 0; i < needed; i++) clickQueue.add(new int[]{targetSlot, 1});
+            clickQueue.add(new int[]{srcSlot, 0});
             return;
         }
 
-        int srcSlot = findPullSourceSlot(client, targetSlot, desired);
-        if (srcSlot == -1) return;
+        int srcSlot = findPullSourceSlot(client, targetSlot);
+        if (srcSlot == -1) {
+            client.player.sendMessage(Text.literal("[DV] ").formatted(Formatting.YELLOW, Formatting.BOLD)
+                    .append(Text.literal("Tedad kafi baraye joda kardan dar inventory nist.").formatted(Formatting.WHITE)), false);
+            return;
+        }
         ItemStack srcStack = client.player.playerScreenHandler.getSlot(srcSlot).getStack();
-        int goal = Math.min(desired, srcStack.getMaxCount());
-        client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+        int goal = Math.min(getTargetSplitCount(srcStack), srcStack.getMaxCount());
+        if (srcStack.getCount() < goal) return;
+        clickQueue.add(new int[]{srcSlot, 0});
         if (srcStack.getCount() == goal) {
-            client.interactionManager.clickSlot(syncId, targetSlot, 0, SlotActionType.PICKUP, client.player);
+            clickQueue.add(new int[]{targetSlot, 0});
         } else {
-            for (int i = 0; i < goal; i++) client.interactionManager.clickSlot(syncId, targetSlot, 1, SlotActionType.PICKUP, client.player);
-            client.interactionManager.clickSlot(syncId, srcSlot, 0, SlotActionType.PICKUP, client.player);
+            for (int i = 0; i < goal; i++) clickQueue.add(new int[]{targetSlot, 1});
+            clickQueue.add(new int[]{srcSlot, 0});
         }
     }
 // === END PART 1C ===
-    static int findMergeOrEmptySlot(MinecraftClient client, ItemStack stack, int excludeSlot, int rem) {
+                static int findMergeOrEmptySlot(MinecraftClient client, ItemStack stack, int excludeSlot, int rem) {
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
             if (!st.isEmpty() && ItemStack.areItemsAndComponentsEqual(st, stack) && st.getCount() + rem <= st.getMaxCount()) return s;
@@ -425,20 +501,20 @@ public class DivarChangerClient implements ClientModInitializer {
         return -1;
     }
 
-    static int findPullSourceSlot(MinecraftClient client, int excludeSlot, int needed) {
+    static int findPullSourceSlot(MinecraftClient client, int excludeSlot) {
         String activeName = getSelectedProduct().plainName.toLowerCase(Locale.ROOT);
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
-            if (!st.isEmpty() && st.getCount() >= needed && st.getName().getString().toLowerCase(Locale.ROOT).contains(activeName)) return s;
+            if (!st.isEmpty() && st.getCount() >= getTargetSplitCount(st) && st.getName().getString().toLowerCase(Locale.ROOT).contains(activeName)) return s;
         }
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
-            if (!st.isEmpty() && st.getCount() >= needed) return s;
+            if (!st.isEmpty() && st.getCount() >= getTargetSplitCount(st)) return s;
         }
         for (int s = 36; s <= 44; s++) {
             if (s == excludeSlot) continue;
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
-            if (!st.isEmpty() && st.getCount() > needed) return s;
+            if (!st.isEmpty() && st.getCount() >= getTargetSplitCount(st)) return s;
         }
         return -1;
     }
@@ -577,7 +653,7 @@ public class DivarChangerClient implements ClientModInitializer {
                 buyerMode = p.getProperty("buyerMode", "RANDOM");
                 quickFakeEnabled = Boolean.parseBoolean(p.getProperty("quickFakeEnabled", "true"));
                 split4xEnabled = Boolean.parseBoolean(p.getProperty("split4xEnabled", "true"));
-                autoScreenshot = Boolean.parseBoolean(p.getProperty("autoScreenshot", "false"));
+                autoScreenshot = Boolean.parseBoolean(p.getProperty("autoScreenshot", "true"));
                 autoRotateProducts = Boolean.parseBoolean(p.getProperty("autoRotateProducts", "false"));
                 timerPreset = Integer.parseInt(p.getProperty("timerPreset", "0"));
                 minRepeat = Integer.parseInt(p.getProperty("minRepeat", "6"));
@@ -627,4 +703,3 @@ public class DivarChangerClient implements ClientModInitializer {
     }
 }
 // === END PART 1D (FINAL) ===
-                
