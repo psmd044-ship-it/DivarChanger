@@ -3,8 +3,10 @@
   "package": "com.divarchanger.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "TeamMixin",
-    "GameRendererMixin"
+    "GameRendererMixin",
+    "KeyboardMixin",
+    "InGameHudMixin",
+    "DrawContextMixin"
   ],
   "injectors": {
     "defaultRequire": 1
