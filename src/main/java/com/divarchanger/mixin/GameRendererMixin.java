@@ -15,8 +15,8 @@ public class GameRendererMixin {
         DivarChangerClient.onFrameStart();
     }
 
-    @Inject(method = "render", at = @At("TAIL"))
-    private void onRenderTail(RenderTickCounter tickCounter, boolean tick, CallbackInfo ci) {
+    @Inject(method = "render", at = @At("RETURN"))
+    private void onRenderReturn(RenderTickCounter tickCounter, boolean tick, CallbackInfo ci) {
         DivarChangerClient.onFrameEnd();
     }
 }
