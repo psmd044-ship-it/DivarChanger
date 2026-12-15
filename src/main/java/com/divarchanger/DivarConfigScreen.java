@@ -1,11 +1,10 @@
 package com.divarchanger;
 
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.text.Style;
+import net.minecraft.client.input.KeyInput;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import org.lwjgl.glfw.GLFW;
@@ -14,278 +13,397 @@ import java.util.Locale;
 
 public class DivarConfigScreen extends Screen {
     private final Screen parent;
-    private TextFieldWidget customBuyerField;
-    private TextFieldWidget minRepeatField;
-    private TextFieldWidget maxRepeatField;
-    private TextFieldWidget productCountField;
-    private TextFieldWidget productPriceField;
-    private TextFieldWidget blacklistInputField;
+    private int panelX;
+    private int panelY;
+    private final int panelW = 420;
+    private final int panelH = 266;
+
+    private TextFieldWidget buyerField;
+    private TextFieldWidget minField;
+    private TextFieldWidget maxField;
+    private TextFieldWidget cntField;
+    private TextFieldWidget priceField;
+    private TextFieldWidget blacklistField;
+
     private int blacklistPage = 0;
 
     public DivarConfigScreen(Screen parent) {
-        super(Text.literal("DivarChanger Control Panel"));
+        super(Text.literal("DivarChanger"));
         this.parent = parent;
     }
 
     @Override
     protected void init() {
         this.clearChildren();
-        int left = this.width / 2 - 204, top = this.height / 2 - 124, right = left + 408;
+        this.panelX = (this.width - this.panelW) / 2;
+        this.panelY = (this.height - this.panelH) / 2;
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("✕").formatted(Formatting.RED, Formatting.BOLD), b -> this.close())
-                .dimensions(right - 22, top + 3, 18, 16).build());
+        // Close button (Top Right)
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("X").formatted(Formatting.RED, Formatting.BOLD), b -> this.close())
+                .dimensions(panelX + panelW - 22, panelY + 4, 18, 16).build());
 
-        int lx = left + 8, cw = 168;
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Mod: ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.masterEnabled ? "ON" : "OFF").formatted(DivarChangerClient.masterEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                b -> { DivarChangerClient.masterEnabled = !DivarChangerClient.masterEnabled; DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(lx, top + 37, cw, 17).build());
+        // Left Column: SYSTEM CONTROLS
+        int lx = panelX + 10;
+        int lw = 175;
+        int ly = panelY + 36;
+        int step = 20;
 
-        Formatting mc = "RANDOM".equals(DivarChangerClient.buyerMode) ? Formatting.GREEN : ("CUSTOM".equals(DivarChangerClient.buyerMode) ? Formatting.AQUA : Formatting.GRAY);
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Mode: ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.buyerMode).formatted(mc, Formatting.BOLD)),
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Mod: ").append(Text.literal(DivarChangerClient.masterEnabled ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.masterEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
                 b -> {
-                    DivarChangerClient.buyerMode = "RANDOM".equals(DivarChangerClient.buyerMode) ? "CUSTOM" : ("CUSTOM".equals(DivarChangerClient.buyerMode) ? "OFF" : "RANDOM");
-                    DivarChangerClient.saveSettings(); this.init();
-                }).dimensions(lx, top + 56, cw, 17).build());
+                    applyFieldEdits();
+                    DivarChangerClient.masterEnabled = !DivarChangerClient.masterEnabled;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly, lw, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Quick Fake: ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.quickFakeEnabled ? "ON" : "OFF").formatted(DivarChangerClient.quickFakeEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                b -> { DivarChangerClient.quickFakeEnabled = !DivarChangerClient.quickFakeEnabled; DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(lx, top + 75, cw, 17).build());
+        Formatting modeCol = switch (DivarChangerClient.buyerMode) {
+            case "RANDOM" -> Formatting.GREEN;
+            case "CUSTOM" -> Formatting.AQUA;
+            default -> Formatting.RED;
+        };
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Mode: ").append(Text.literal(DivarChangerClient.buyerMode).formatted(modeCol, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.buyerMode = switch (DivarChangerClient.buyerMode) {
+                        case "RANDOM" -> "CUSTOM";
+                        case "CUSTOM" -> "OFF";
+                        default -> "RANDOM";
+                    };
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step, lw, 18).build());
 
-        int splitCnt = DivarChangerClient.getSelectedProduct().count;
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Split x" + splitCnt + ": ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.split4xEnabled ? "ON" : "OFF").formatted(DivarChangerClient.split4xEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                b -> { DivarChangerClient.split4xEnabled = !DivarChangerClient.split4xEnabled; DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(lx, top + 94, cw, 17).build());
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Quick Fake: ").append(Text.literal(DivarChangerClient.quickFakeEnabled ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.quickFakeEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.quickFakeEnabled = !DivarChangerClient.quickFakeEnabled;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step * 2, lw, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Auto SS: ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.autoScreenshot ? "ON" : "OFF").formatted(DivarChangerClient.autoScreenshot ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                b -> { DivarChangerClient.autoScreenshot = !DivarChangerClient.autoScreenshot; DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(lx, top + 113, cw, 17).build());
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Split x4: ").append(Text.literal(DivarChangerClient.split4xEnabled ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.split4xEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.split4xEnabled = !DivarChangerClient.split4xEnabled;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step * 3, lw, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Timer: ").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.getTimerLabel()).formatted(DivarChangerClient.timerPreset > 0 ? Formatting.GREEN : Formatting.DARK_GRAY, Formatting.BOLD)),
-                b -> { DivarChangerClient.timerPreset = (DivarChangerClient.timerPreset + 1) % 4; DivarChangerClient.resetTimer(); DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(lx, top + 132, cw, 17).build());
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Auto SS: ").append(Text.literal(DivarChangerClient.autoScreenshot ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.autoScreenshot ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.autoScreenshot = !DivarChangerClient.autoScreenshot;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step * 4, lw, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Test").formatted(Formatting.YELLOW),
-                b -> DivarChangerClient.executeFakeSale(MinecraftClient.getInstance(), false)).dimensions(lx, top + 152, 48, 17).build());
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Fake Sale").formatted(Formatting.GREEN, Formatting.BOLD),
-                b -> { MinecraftClient m = MinecraftClient.getInstance(); m.setScreen(null); DivarChangerClient.enqueueFakeSale(); }).dimensions(lx + 51, top + 152, 64, 17).build());
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Reset $").formatted(Formatting.GOLD),
-                b -> { DivarChangerClient.fakeBankOffset = 0; DivarChangerClient.saveSettings(); }).dimensions(lx + 118, top + 152, 50, 17).build());
-// === END PART 2A ===
-              int rx = left + 186;
-        this.customBuyerField = new TextFieldWidget(this.textRenderer, rx, top + 36, 126, 16, Text.literal("Custom Buyer"));
-        this.customBuyerField.setMaxLength(20);
-        this.customBuyerField.setText(DivarChangerClient.customBuyer);
-        this.customBuyerField.setChangedListener(v -> { if (!v.trim().isEmpty()) { DivarChangerClient.customBuyer = v.trim(); DivarChangerClient.saveSettings(); } });
-        this.addDrawableChild(this.customBuyerField);
+        String tLabel = DivarChangerClient.getTimerLabel();
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("Timer: ").append(Text.literal(tLabel)
+                        .formatted("OFF".equals(tLabel) ? Formatting.RED : Formatting.GREEN, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.timerPreset = (DivarChangerClient.timerPreset + 1) % 4;
+                    DivarChangerClient.resetTimer();
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step * 5, lw, 18).build());
 
-        this.minRepeatField = new TextFieldWidget(this.textRenderer, rx + 131, top + 36, 38, 16, Text.literal("Min"));
-        this.minRepeatField.setMaxLength(3);
-        this.minRepeatField.setText(String.valueOf(DivarChangerClient.minRepeat));
-        this.minRepeatField.setChangedListener(v -> updateRepeatBounds());
-        this.addDrawableChild(this.minRepeatField);
+        // Bottom row of left column: Test | Fake Sale | Reset $
+        int by = ly + step * 6 + 2;
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Test").formatted(Formatting.GOLD), b -> {
+            applyFieldEdits();
+            DivarChangerClient.executeFakeSale(this.client, false);
+        }).dimensions(lx, by, 44, 18).build());
 
-        this.maxRepeatField = new TextFieldWidget(this.textRenderer, rx + 173, top + 36, 41, 16, Text.literal("Max"));
-        this.maxRepeatField.setMaxLength(3);
-        this.maxRepeatField.setText(String.valueOf(DivarChangerClient.maxRepeat));
-        this.maxRepeatField.setChangedListener(v -> updateRepeatBounds());
-        this.addDrawableChild(this.maxRepeatField);
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Fake Sale").formatted(Formatting.GREEN, Formatting.BOLD), b -> {
+            applyFieldEdits();
+            DivarChangerClient.enqueueFakeSale();
+        }).dimensions(lx + 47, by, 72, 18).build());
 
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Reset $").formatted(Formatting.YELLOW), b -> {
+            applyFieldEdits();
+            DivarChangerClient.fakeBankOffset = 0;
+            DivarChangerClient.saveSettings();
+        }).dimensions(lx + 122, by, 53, 18).build());
+
+        // Right Column
+        int rx = panelX + 195;
+        int fieldY1 = panelY + 36;
+
+        buyerField = new TextFieldWidget(this.textRenderer, rx, fieldY1, 126, 16, Text.literal("Custom Buyer"));
+        buyerField.setMaxLength(24);
+        buyerField.setText(DivarChangerClient.customBuyer);
+        this.addDrawableChild(buyerField);
+
+        minField = new TextFieldWidget(this.textRenderer, rx + 132, fieldY1, 38, 16, Text.literal("Min"));
+        minField.setMaxLength(3);
+        minField.setText(Integer.toString(DivarChangerClient.minRepeat));
+        this.addDrawableChild(minField);
+
+        maxField = new TextFieldWidget(this.textRenderer, rx + 174, fieldY1, 38, 16, Text.literal("Max"));
+        maxField.setMaxLength(3);
+        maxField.setText(Integer.toString(DivarChangerClient.maxRepeat));
+        this.addDrawableChild(maxField);
+
+        // Product selector row
+        int prodY = panelY + 66;
         DivarChangerClient.ProductEntry selProd = DivarChangerClient.getSelectedProduct();
-        this.addDrawableChild(ButtonWidget.builder(Text.literal(selProd.plainName).formatted(Formatting.GREEN, Formatting.BOLD),
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal(selProd.plainName).formatted(Formatting.YELLOW),
                 b -> {
+                    applyFieldEdits();
                     if (!DivarChangerClient.products.isEmpty()) {
                         DivarChangerClient.selectedProductIndex = (DivarChangerClient.selectedProductIndex + 1) % DivarChangerClient.products.size();
                         DivarChangerClient.syncDraftFromSelected();
-                        DivarChangerClient.saveSettings(); this.init();
+                        DivarChangerClient.saveSettings();
                     }
-                }).dimensions(rx, top + 66, 118, 16).build());
+                    this.init();
+                }).dimensions(rx, prodY, 126, 18).build());
 
-        this.productCountField = new TextFieldWidget(this.textRenderer, rx + 122, top + 66, 38, 16, Text.literal("Cnt"));
-        this.productCountField.setMaxLength(3);
-        this.productCountField.setText(String.valueOf(DivarChangerClient.draftCount));
-        this.productCountField.setChangedListener(v -> updateProductPricing());
-        this.addDrawableChild(this.productCountField);
+        cntField = new TextFieldWidget(this.textRenderer, rx + 132, prodY + 1, 38, 16, Text.literal("Cnt"));
+        cntField.setMaxLength(3);
+        cntField.setText(Integer.toString(selProd.count));
+        this.addDrawableChild(cntField);
 
-        this.productPriceField = new TextFieldWidget(this.textRenderer, rx + 164, top + 66, 50, 16, Text.literal("Price"));
-        this.productPriceField.setMaxLength(9);
-        this.productPriceField.setText(String.valueOf(DivarChangerClient.draftPrice));
-        this.productPriceField.setChangedListener(v -> updateProductPricing());
-        this.addDrawableChild(this.productPriceField);
+        priceField = new TextFieldWidget(this.textRenderer, rx + 174, prodY + 1, 38, 16, Text.literal("Price"));
+        priceField.setMaxLength(9);
+        priceField.setText(Long.toString(selProd.price));
+        this.addDrawableChild(priceField);
 
+        // Auto-Rotate | + Hand | Delete
+        int prodBtnY = prodY + 21;
         this.addDrawableChild(ButtonWidget.builder(
-                Text.literal("Auto-Rotate: ").formatted(Formatting.GRAY)
-                        .append(Text.literal(DivarChangerClient.autoRotateProducts ? "ON" : "OFF")
-                                .formatted(DivarChangerClient.autoRotateProducts ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
-                b -> { DivarChangerClient.autoRotateProducts = !DivarChangerClient.autoRotateProducts; DivarChangerClient.saveSettings(); this.init(); })
-                .dimensions(rx, top + 84, 96, 16).build());
+                Text.literal("Auto-Rotate: ").append(Text.literal(DivarChangerClient.autoRotateProducts ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.autoRotateProducts ? Formatting.GREEN : Formatting.RED)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.autoRotateProducts = !DivarChangerClient.autoRotateProducts;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(rx, prodBtnY, 110, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("+ Hand").formatted(Formatting.GREEN, Formatting.BOLD),
-                b -> { DivarChangerClient.addMainHandProduct(MinecraftClient.getInstance(), DivarChangerClient.draftCount, DivarChangerClient.draftPrice); this.init(); })
-                .dimensions(rx + 100, top + 84, 64, 16).build());
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("+ Hand").formatted(Formatting.GREEN, Formatting.BOLD), b -> {
+            applyFieldEdits();
+            DivarChangerClient.addMainHandProduct(this.client, DivarChangerClient.draftCount, DivarChangerClient.draftPrice);
+            this.init();
+        }).dimensions(rx + 113, prodBtnY, 50, 18).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Delete").formatted(Formatting.RED),
-                b -> { DivarChangerClient.deleteSelectedProduct(); this.init(); })
-                .dimensions(rx + 168, top + 84, 46, 16).build());
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Delete").formatted(Formatting.RED), b -> {
+            applyFieldEdits();
+            DivarChangerClient.deleteSelectedProduct();
+            this.init();
+        }).dimensions(rx + 166, prodBtnY, 46, 18).build());
 
-        this.blacklistInputField = new TextFieldWidget(this.textRenderer, rx, top + 114, 166, 15, Text.literal("Blacklist"));
-        this.blacklistInputField.setMaxLength(20);
-        this.addDrawableChild(this.blacklistInputField);
+        // Blacklist input + Add
+        int blY = panelY + 120;
+        blacklistField = new TextFieldWidget(this.textRenderer, rx, blY, 168, 16, Text.literal("Blacklist"));
+        blacklistField.setMaxLength(20);
+        this.addDrawableChild(blacklistField);
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("+ Add").formatted(Formatting.GREEN, Formatting.BOLD), b -> addBl())
-                .dimensions(rx + 170, top + 114, 44, 15).build());
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("+ Add").formatted(Formatting.GREEN, Formatting.BOLD), b -> {
+            applyFieldEdits();
+            String name = blacklistField.getText().trim();
+            if (!name.isEmpty()) {
+                DivarChangerClient.addToBlacklist(name);
+                blacklistField.setText("");
+            }
+            this.init();
+        }).dimensions(rx + 172, blY - 1, 40, 18).build());
 
-        int pages = Math.max(1, (int) Math.ceil(DivarChangerClient.blacklist.size() / 2.0));
-        if (blacklistPage >= pages) blacklistPage = pages - 1;
-        int start = blacklistPage * 2;
-        for (int i = 0; i < 2 && (start + i) < DivarChangerClient.blacklist.size(); i++) {
-            String bn = DivarChangerClient.blacklist.get(start + i);
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("✕ " + bn).setStyle(Style.EMPTY.withColor(0xFF7675)),
-                    b -> { DivarChangerClient.removeFromBlacklist(bn); this.init(); })
-                    .dimensions(rx + (i * 109), top + 132, 105, 16).build());
+        // Blacklist entries (up to 2 per page) + Page controls
+        int perPage = 2;
+        int totalBl = DivarChangerClient.blacklist.size();
+        int totalPages = Math.max(1, (int) Math.ceil(totalBl / (double) perPage));
+        if (blacklistPage >= totalPages) blacklistPage = totalPages - 1;
+        if (blacklistPage < 0) blacklistPage = 0;
+
+        int listY = blY + 20;
+        for (int i = 0; i < perPage; i++) {
+            int idx = blacklistPage * perPage + i;
+            if (idx < totalBl) {
+                String bName = DivarChangerClient.blacklist.get(idx);
+                this.addDrawableChild(ButtonWidget.builder(
+                        Text.literal("✕ " + bName).formatted(Formatting.RED),
+                        b -> {
+                            applyFieldEdits();
+                            DivarChangerClient.removeFromBlacklist(bName);
+                            this.init();
+                        }).dimensions(rx + (i * 107), listY, 104, 15).build());
+            }
         }
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> { if (blacklistPage > 0) { blacklistPage--; this.init(); } })
-                .dimensions(rx, top + 151, 24, 14).build());
-        this.addDrawableChild(ButtonWidget.builder(Text.literal(">"), b -> { if (blacklistPage < Math.max(0, (DivarChangerClient.blacklist.size() - 1) / 2)) { blacklistPage++; this.init(); } })
-                .dimensions(rx + 190, top + 151, 24, 14).build());
+        int pageY = panelY + 158;
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> {
+            applyFieldEdits();
+            if (blacklistPage > 0) blacklistPage--;
+            this.init();
+        }).dimensions(rx, pageY, 22, 16).build());
+
+        this.addDrawableChild(ButtonWidget.builder(Text.literal(">"), b -> {
+            applyFieldEdits();
+            if (blacklistPage < totalPages - 1) blacklistPage++;
+            this.init();
+        }).dimensions(rx + 190, pageY, 22, 16).build());
     }
 
-    private void updateRepeatBounds() {
-        try { int lo = Integer.parseInt(this.minRepeatField.getText().trim()); if (lo >= 1) DivarChangerClient.minRepeat = lo; } catch (Exception ignored) {}
-        try { int hi = Integer.parseInt(this.maxRepeatField.getText().trim()); if (hi >= DivarChangerClient.minRepeat) DivarChangerClient.maxRepeat = hi; } catch (Exception ignored) {}
+    private void applyFieldEdits() {
+        if (buyerField != null) {
+            String b = buyerField.getText().trim();
+            if (!b.isEmpty()) DivarChangerClient.customBuyer = b;
+        }
+        try {
+            if (minField != null) DivarChangerClient.minRepeat = Math.max(1, Integer.parseInt(minField.getText().trim()));
+        } catch (Exception ignored) {}
+        try {
+            if (maxField != null) DivarChangerClient.maxRepeat = Math.max(DivarChangerClient.minRepeat, Integer.parseInt(maxField.getText().trim()));
+        } catch (Exception ignored) {}
+
+        DivarChangerClient.ProductEntry sel = DivarChangerClient.getSelectedProduct();
+        boolean prodChanged = false;
+        try {
+            if (cntField != null) {
+                int c = Math.max(1, Math.min(640, Integer.parseInt(cntField.getText().trim())));
+                DivarChangerClient.draftCount = c;
+                if (sel.count != c) { sel.count = c; prodChanged = true; }
+            }
+        } catch (Exception ignored) {}
+        try {
+            if (priceField != null) {
+                long pr = Math.max(1L, Long.parseLong(priceField.getText().trim()));
+                DivarChangerClient.draftPrice = pr;
+                if (sel.price != pr) { sel.price = pr; prodChanged = true; }
+            }
+        } catch (Exception ignored) {}
+
+        if (prodChanged) DivarChangerClient.saveProducts();
         DivarChangerClient.saveSettings();
     }
 
-    private void updateProductPricing() {
-        try { int c = Integer.parseInt(this.productCountField.getText().trim()); if (c >= 1) DivarChangerClient.draftCount = c; } catch (Exception ignored) {}
-        try { long p = Long.parseLong(this.productPriceField.getText().trim()); if (p >= 1L) DivarChangerClient.draftPrice = p; } catch (Exception ignored) {}
-        DivarChangerClient.ProductEntry sel = DivarChangerClient.getSelectedProduct();
-        sel.count = DivarChangerClient.draftCount;
-        sel.price = DivarChangerClient.draftPrice;
-        DivarChangerClient.saveProducts();
+    @Override
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        // Outer & Inner Panel Frames
+        context.fill(panelX - 2, panelY - 2, panelX + panelW + 2, panelY + panelH + 2, 0xFF1F262E);
+        context.fill(panelX, panelY, panelX + panelW, panelY + panelH, 0xE614191F);
+        // Header bar
+        context.fill(panelX, panelY, panelX + panelW, panelY + 22, 0xFF0E1318);
+        context.fill(panelX, panelY + 22, panelX + panelW, panelY + 23, 0xFF2ECC71);
+
+        // Header Title
+        context.drawTextWithShadow(this.textRenderer, Text.literal("DV").formatted(Formatting.GREEN, Formatting.BOLD), panelX + 8, panelY + 7, 0xFF55FF55);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("DIVAR CHANGER").formatted(Formatting.AQUA, Formatting.BOLD), panelX + 26, panelY + 7, 0xFF55FFFF);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Emerald Edition").formatted(Formatting.GRAY), panelX + 114, panelY + 7, 0xFFAAAAAA);
+
+        // Vertical divider
+        context.fill(panelX + 189, panelY + 25, panelX + 190, panelY + 178, 0xFF2B3440);
+
+        // Left Section Title
+        context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
+                .append(Text.literal("SYSTEM CONTROLS").formatted(Formatting.WHITE, Formatting.BOLD)), panelX + 10, panelY + 26, 0xFFFFFFFF);
+
+        // Right Labels
+        int rx = panelX + 195;
+        context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
+                .append(Text.literal("Custom Buyer:").formatted(Formatting.WHITE)), rx, panelY + 26, 0xFFFFFFFF);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Min / Max:").formatted(Formatting.GRAY), rx + 132, panelY + 26, 0xFFBBBBBB);
+
+        context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
+                .append(Text.literal("Product:").formatted(Formatting.WHITE)), rx, panelY + 56, 0xFFFFFFFF);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Cnt:").formatted(Formatting.GRAY), rx + 132, panelY + 56, 0xFFBBBBBB);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Price ($):").formatted(Formatting.GRAY), rx + 172, panelY + 56, 0xFFBBBBBB);
+
+        context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
+                .append(Text.literal("Blacklist (Tap to remove):").formatted(Formatting.WHITE)), rx, panelY + 110, 0xFFFFFFFF);
+
+        int totalPages = Math.max(1, (int) Math.ceil(DivarChangerClient.blacklist.size() / 2.0));
+        String pageStr = "Page " + (blacklistPage + 1) + "/" + totalPages;
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(pageStr).formatted(Formatting.GRAY), rx + 106, panelY + 162, 0xFFAAAAAA);
+
+        // Bottom STATUS OVERVIEW Box
+        int boxX1 = panelX + 8;
+        int boxY1 = panelY + 180;
+        int boxX2 = panelX + panelW - 8;
+        int boxY2 = panelY + panelH - 8;
+        context.fill(boxX1, boxY1, boxX2, boxY2, 0xFF0E1318);
+        context.fill(boxX1, boxY1, boxX2, boxY1 + 1, 0xFF2B3440);
+
+        boolean active = DivarChangerClient.masterEnabled;
+        context.drawTextWithShadow(this.textRenderer,
+                Text.literal("STATUS OVERVIEW: ").formatted(Formatting.GREEN, Formatting.BOLD)
+                        .append(Text.literal(active ? "• ACTIVE" : "• INACTIVE").formatted(active ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
+                boxX1 + 8, boxY1 + 6, 0xFF55FF55);
+
+        Text line1 = Text.literal("Mod:").formatted(Formatting.GRAY)
+                .append(Text.literal(DivarChangerClient.masterEnabled ? "ON" : "OFF").formatted(DivarChangerClient.masterEnabled ? Formatting.GREEN : Formatting.RED))
+                .append(Text.literal(" | Mode:").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.buyerMode).formatted(Formatting.GREEN))
+                .append(Text.literal(" | QFake:").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.quickFakeEnabled ? "ON" : "OFF").formatted(DivarChangerClient.quickFakeEnabled ? Formatting.GREEN : Formatting.RED))
+                .append(Text.literal(" | Split:").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.split4xEnabled ? "ON" : "OFF").formatted(DivarChangerClient.split4xEnabled ? Formatting.GREEN : Formatting.RED))
+                .append(Text.literal(" | SS:").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.autoScreenshot ? "ON" : "OFF").formatted(DivarChangerClient.autoScreenshot ? Formatting.GREEN : Formatting.RED));
+        context.drawTextWithShadow(this.textRenderer, line1, boxX1 + 8, boxY1 + 21, 0xFFFFFFFF);
+
+        DivarChangerClient.ProductEntry p = DivarChangerClient.getSelectedProduct();
+        Text line2 = Text.literal("Item: ").formatted(Formatting.GRAY)
+                .append(Text.literal(p.plainName).formatted(Formatting.YELLOW))
+                .append(Text.literal(" (x" + p.count + " • $" + p.price + ")").formatted(Formatting.AQUA))
+                .append(Text.literal(" | Repeat: ").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.minRepeat + "-" + DivarChangerClient.maxRepeat + "x").formatted(Formatting.WHITE));
+        context.drawTextWithShadow(this.textRenderer, line2, boxX1 + 8, boxY1 + 35, 0xFFFFFFFF);
+
+        String buyerDisplay = "CUSTOM".equals(DivarChangerClient.buyerMode)
+                ? DivarChangerClient.customBuyer
+                : (DivarChangerClient.currentRandomBuyer.isEmpty() ? "Auto" : DivarChangerClient.currentRandomBuyer + " (" + DivarChangerClient.remainingRandomUses + ")");
+        long baseBal = Math.max(0L, DivarChangerClient.lastKnownRealBalance);
+        String bankStr = String.format(Locale.US, "$%,d (+$%,d)", baseBal, DivarChangerClient.fakeBankOffset);
+
+        Text line3 = Text.literal("Buyer: ").formatted(Formatting.GRAY)
+                .append(Text.literal(buyerDisplay).formatted(Formatting.LIGHT_PURPLE))
+                .append(Text.literal(" | Bank SS: ").formatted(Formatting.GRAY))
+                .append(Text.literal(bankStr).formatted(Formatting.GREEN));
+        context.drawTextWithShadow(this.textRenderer, line3, boxX1 + 8, boxY1 + 49, 0xFFFFFFFF);
+
+        Text line4 = Text.literal("Timer: ").formatted(Formatting.GRAY)
+                .append(Text.literal(DivarChangerClient.getTimerLabel()).formatted("OFF".equals(DivarChangerClient.getTimerLabel()) ? Formatting.RED : Formatting.GREEN))
+                .append(Text.literal(" | Blacklist: ").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.blacklist.size() + " Blocked").formatted(Formatting.YELLOW))
+                .append(Text.literal(" | Anti-Mavadforosh: ").formatted(Formatting.GRAY))
+                .append(Text.literal("ON").formatted(Formatting.GREEN));
+        context.drawTextWithShadow(this.textRenderer, line4, boxX1 + 8, boxY1 + 63, 0xFFFFFFFF);
+
+        super.render(context, mouseX, mouseY, delta);
     }
 
-    private void addBl() {
-        if (this.blacklistInputField == null) return;
-        String v = this.blacklistInputField.getText().trim();
-        if (!v.isEmpty()) {
-            DivarChangerClient.addToBlacklist(v);
-            this.blacklistInputField.setText("");
-            blacklistPage = Math.min(blacklistPage, Math.max(0, (DivarChangerClient.blacklist.size() - 1) / 2));
-            this.init();
+    @Override
+    public boolean keyPressed(KeyInput input) {
+        if (input.key() == GLFW.GLFW_KEY_ESCAPE) {
+            this.close();
+            return true;
         }
-    }
-
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) && this.blacklistInputField != null && this.blacklistInputField.isFocused()) {
-            addBl(); return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
-    }
-// === END PART 2B ===
-    @Override
-    public void renderBackground(DrawContext ctx, int mx, int my, float d) {
-        super.renderBackground(ctx, mx, my, d);
-        int left = this.width / 2 - 204, top = this.height / 2 - 124, right = left + 408, bottom = top + 248;
-
-        ctx.fill(left, top, right, bottom, 0xF00B1115);
-        ctx.fill(left, top, right, top + 22, 0xFF0E221B);
-        ctx.fill(left, top, right, top + 2, 0xFF10B981);
-        ctx.drawBorder(left, top, 408, 248, 0xFF1F3B33);
-        ctx.fill(left + 1, top + 22, right - 1, top + 23, 0xFF10B981);
-
-        ctx.fill(left + 181, top + 26, left + 182, top + 169, 0xFF1D332D);
-        ctx.fill(left + 8, top + 26, left + 10, top + 34, 0xFF10B981);
-        ctx.fill(left + 186, top + 26, left + 188, top + 34, 0xFF10B981);
-        ctx.fill(left + 186, top + 56, left + 188, top + 64, 0xFF10B981);
-        ctx.fill(left + 186, top + 104, left + 188, top + 112, 0xFF10B981);
-
-        int sTop = top + 173, sBot = bottom - 6;
-        ctx.fill(left + 8, sTop, right - 8, sBot, 0xFF081210);
-        ctx.fill(left + 8, sTop, left + 11, sBot, DivarChangerClient.masterEnabled ? 0xFF10B981 : 0xFFEF4444);
-        ctx.drawBorder(left + 8, sTop, 392, sBot - sTop, DivarChangerClient.masterEnabled ? 0xFF184A3C : 0xFF4A1D24);
-    }
-
-    @Override
-    public void render(DrawContext ctx, int mx, int my, float d) {
-        super.render(ctx, mx, my, d);
-        int left = this.width / 2 - 204, top = this.height / 2 - 124, rx = left + 186, sx = left + 16, sy = top + 177;
-
-        ctx.fill(left + 8, top + 5, left + 27, top + 17, 0xFF10B981);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("DV").formatted(Formatting.BLACK, Formatting.BOLD), left + 12, top + 7, 0x000000);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("DIVAR CHANGER").setStyle(Style.EMPTY.withColor(0x34D399).withBold(true)), left + 32, top + 7, 0xFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("• Emerald Edition").formatted(Formatting.GRAY), left + 118, top + 7, 0xAAAAAA);
-
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("SYSTEM CONTROLS").setStyle(Style.EMPTY.withColor(0x6EE7B7)), left + 14, top + 26, 0xFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Custom Buyer:").setStyle(Style.EMPTY.withColor(0x6EE7B7)), rx + 6, top + 26, 0xFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Min / Max:").formatted(Formatting.GRAY), rx + 131, top + 26, 0xCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Product:").setStyle(Style.EMPTY.withColor(0x6EE7B7)), rx + 6, top + 56, 0xFFFFFF);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Cnt:").formatted(Formatting.GRAY), rx + 122, top + 56, 0xCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Price ($):").formatted(Formatting.GRAY), rx + 164, top + 56, 0xCCCCCC);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Blacklist (Tap to remove):").setStyle(Style.EMPTY.withColor(0x6EE7B7)), rx + 6, top + 104, 0xFFFFFF);
-
-        int pages = Math.max(1, (int) Math.ceil(DivarChangerClient.blacklist.size() / 2.0));
-        ctx.drawCenteredTextWithShadow(this.textRenderer, Text.literal("Page " + (blacklistPage + 1) + "/" + pages).formatted(Formatting.GRAY), rx + 107, top + 154, 0xAAAAAA);
-
-        boolean act = DivarChangerClient.masterEnabled && !"OFF".equals(DivarChangerClient.buyerMode);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("STATUS OVERVIEW: ").setStyle(Style.EMPTY.withColor(0x34D399).withBold(true))
-                .append(Text.literal(act ? "● ACTIVE" : (DivarChangerClient.masterEnabled ? "● STANDBY" : "● DISABLED"))
-                        .formatted(act ? Formatting.GREEN : (DivarChangerClient.masterEnabled ? Formatting.YELLOW : Formatting.RED), Formatting.BOLD)), sx, sy, 0xFFFFFF);
-
-        boolean eq = DivarChangerClient.masterEnabled && DivarChangerClient.quickFakeEnabled;
-        boolean es = DivarChangerClient.masterEnabled && DivarChangerClient.split4xEnabled;
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Mod:").formatted(Formatting.GRAY)
-                .append(Text.literal(DivarChangerClient.masterEnabled ? "ON" : "OFF").formatted(DivarChangerClient.masterEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD))
-                .append(Text.literal(" | Mode:").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(DivarChangerClient.buyerMode).formatted("RANDOM".equals(DivarChangerClient.buyerMode) ? Formatting.GREEN : ("CUSTOM".equals(DivarChangerClient.buyerMode) ? Formatting.AQUA : Formatting.RED), Formatting.BOLD))
-                .append(Text.literal(" | QFake:").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(eq ? "ON" : "OFF").formatted(eq ? Formatting.GREEN : Formatting.RED, Formatting.BOLD))
-                .append(Text.literal(" | Split:").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(es ? "ON" : "OFF").formatted(es ? Formatting.GREEN : Formatting.RED, Formatting.BOLD))
-                .append(Text.literal(" | SS:").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(DivarChangerClient.autoScreenshot ? "ON" : "OFF").formatted(DivarChangerClient.autoScreenshot ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)), sx, sy + 14, 0xFFFFFF);
-
-        DivarChangerClient.ProductEntry sel = DivarChangerClient.getSelectedProduct();
-        String itemInfo = DivarChangerClient.autoRotateProducts
-                ? "Auto-Rotate (" + DivarChangerClient.products.size() + " items)"
-                : sel.plainName + " (x" + sel.count + " • $" + sel.price + ")";
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Item: ").formatted(Formatting.GRAY)
-                .append(Text.literal(itemInfo).setStyle(Style.EMPTY.withColor(0x6EE7B7).withBold(true)))
-                .append(Text.literal(" | Repeat: ").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(DivarChangerClient.minRepeat + "-" + DivarChangerClient.maxRepeat + "x").formatted(Formatting.AQUA, Formatting.BOLD)), sx, sy + 27, 0xFFFFFF);
-
-        String bankStr = DivarChangerClient.lastKnownRealBalance >= 0
-                ? String.format(Locale.US, "$%,d (+$%,d)", DivarChangerClient.lastKnownRealBalance, DivarChangerClient.fakeBankOffset)
-                : String.format(Locale.US, "+$%,d", DivarChangerClient.fakeBankOffset);
-        String buyerStr = (!DivarChangerClient.masterEnabled || "OFF".equals(DivarChangerClient.buyerMode)) ? "OFF"
-                : ("RANDOM".equals(DivarChangerClient.buyerMode)
-                ? ((!DivarChangerClient.currentRandomBuyer.isEmpty() && DivarChangerClient.remainingRandomUses > 0) ? DivarChangerClient.currentRandomBuyer + " (" + DivarChangerClient.remainingRandomUses + ")" : "Auto")
-                : DivarChangerClient.customBuyer);
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Buyer: ").formatted(Formatting.GRAY)
-                .append(Text.literal(buyerStr).setStyle(Style.EMPTY.withColor(0xF7A8D8)))
-                .append(Text.literal(" | Bank SS: ").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(bankStr).formatted(Formatting.GREEN, Formatting.BOLD)), sx, sy + 40, 0xFFFFFF);
-
-        boolean et = DivarChangerClient.masterEnabled && DivarChangerClient.timerPreset > 0;
-        String ts = et ? DivarChangerClient.getTimerLabel() + (DivarChangerClient.timerTicksRemaining > 0 ? String.format(" (%d:%02d)", (DivarChangerClient.timerTicksRemaining / 20) / 60, (DivarChangerClient.timerTicksRemaining / 20) % 60) : "") : "OFF";
-        ctx.drawTextWithShadow(this.textRenderer, Text.literal("Timer: ").formatted(Formatting.GRAY)
-                .append(Text.literal(ts).formatted(et ? Formatting.GOLD : Formatting.RED, Formatting.BOLD))
-                .append(Text.literal(" | Blacklist: ").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal(DivarChangerClient.blacklist.size() + " Blocked").formatted(Formatting.YELLOW, Formatting.BOLD))
-                .append(Text.literal(" | Anti-Mavadforosh: ").formatted(Formatting.DARK_GRAY))
-                .append(Text.literal("ON").formatted(Formatting.GREEN, Formatting.BOLD)), sx, sy + 53, 0xFFFFFF);
+        return super.keyPressed(input);
     }
 
     @Override
     public void close() {
-        if (this.client != null) this.client.setScreen(this.parent);
+        applyFieldEdits();
+        if (this.client != null) {
+            this.client.setScreen(this.parent);
+        }
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
     }
 }
-// === END PART 2C (FINAL) ===
