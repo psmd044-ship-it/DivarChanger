@@ -3,7 +3,7 @@
   "id": "divarchanger",
   "version": "${version}",
   "name": "DivarChanger",
-  "description": "Custom Divar buyer, invisible bank spoof, product manager, and hotbar splitter.",
+  "description": "DivarChanger Emerald Edition for Minecraft 1.21.11",
   "authors": ["Parsa"],
   "license": "MIT",
   "environment": "client",
@@ -16,8 +16,8 @@
     "divarchanger.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.1",
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
     "java": ">=21",
     "fabric-api": "*"
   }
