@@ -1,8 +1,11 @@
 package com.divarchanger;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.serialization.JsonOps;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -12,6 +15,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.client.option.KeyBinding;
@@ -24,6 +28,7 @@ import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
+import net.minecraft.text.TextCodecs;
 import net.minecraft.util.Formatting;
 import org.lwjgl.glfw.GLFW;
 
@@ -47,9 +52,10 @@ public class DivarChangerClient implements ClientModInitializer {
 
     static class ProductEntry {
         final String plainName;
-        final String jsonText;
+        String jsonText;
         int count;
         long price;
+
         ProductEntry(String plainName, String jsonText, int count, long price) {
             this.plainName = plainName;
             this.jsonText = jsonText;
@@ -107,11 +113,11 @@ public class DivarChangerClient implements ClientModInitializer {
         resetTimer();
 
         openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.divarchanger.open_menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.divarchanger"));
+                "key.divarchanger.open_menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, KeyBinding.Category.MISC));
         quickFakeKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.divarchanger.quick_fake", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.divarchanger"));
+                "key.divarchanger.quick_fake", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, KeyBinding.Category.MISC));
         split4xKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.divarchanger.split_4x", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.divarchanger"));
+                "key.divarchanger.split_4x", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, KeyBinding.Category.MISC));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (pendingOpenMenu) {
@@ -225,8 +231,8 @@ public class DivarChangerClient implements ClientModInitializer {
 
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
             if (overlay) return message;
-            String plain = message.getString();
-            if (plain.startsWith("[Divar] ") && plain.contains(" just bought ")) {
+            String plain = Formatting.strip(message.getString());
+            if (plain != null && plain.startsWith("[Divar] ") && plain.contains(" just bought ")) {
                 if (autoScreenshot) queueScreenshot(0L);
                 if (!masterEnabled || "OFF".equals(buyerMode)) return message;
                 String afterPrefix = plain.substring("[Divar] ".length());
@@ -241,13 +247,13 @@ public class DivarChangerClient implements ClientModInitializer {
         });
     }
 // === END PART 1B ===
-        public static boolean handleRawKeyPress(int key, int scancode, int action) {
+    public static boolean handleRawKeyPress(int action, KeyInput input) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.player == null || client.currentScreen != null) return false;
 
-        boolean isMenu = openMenuKey != null && openMenuKey.matchesKey(key, scancode);
-        boolean isQuick = masterEnabled && quickFakeEnabled && quickFakeKey != null && quickFakeKey.matchesKey(key, scancode);
-        boolean isSplit = masterEnabled && split4xEnabled && split4xKey != null && split4xKey.matchesKey(key, scancode);
+        boolean isMenu = openMenuKey != null && openMenuKey.matchesKey(input);
+        boolean isQuick = masterEnabled && quickFakeEnabled && quickFakeKey != null && quickFakeKey.matchesKey(input);
+        boolean isSplit = masterEnabled && split4xEnabled && split4xKey != null && split4xKey.matchesKey(input);
 
         if (!isMenu && !isQuick && !isSplit) return false;
 
@@ -340,8 +346,22 @@ public class DivarChangerClient implements ClientModInitializer {
 
     static MutableText buildDivarMessage(RegistryWrapper.WrapperLookup registryAccess, String targetName, ProductEntry entry) {
         MutableText itemText = null;
-        try { itemText = Text.Serialization.fromJson(entry.jsonText, registryAccess); } catch (Exception ignored) {}
-        if (itemText == null) itemText = Text.literal(entry.plainName).setStyle(Style.EMPTY.withColor(Formatting.YELLOW));
+        if (entry.jsonText != null && !entry.jsonText.isEmpty()) {
+            try {
+                JsonElement el = JsonParser.parseString(entry.jsonText);
+                Text parsed = TextCodecs.CODEC.parse(registryAccess.getOps(JsonOps.INSTANCE), el).result().orElse(null);
+                if (parsed != null) itemText = parsed.copy();
+            } catch (Exception ignored) {}
+        }
+        if (itemText == null) {
+            if ("سیگار بهمن".equals(entry.plainName)) {
+                itemText = Text.empty()
+                        .append(Text.literal("سیگار ").setStyle(Style.EMPTY.withColor(Formatting.YELLOW)))
+                        .append(Text.literal("بهمن").setStyle(Style.EMPTY.withColor(0xE87A24)));
+            } else {
+                itemText = Text.literal(entry.plainName).setStyle(Style.EMPTY.withColor(Formatting.YELLOW));
+            }
+        }
 
         String priceStr = String.format(Locale.US, "$%,d.", entry.price);
         return Text.empty()
@@ -361,9 +381,17 @@ public class DivarChangerClient implements ClientModInitializer {
         ItemStack stack = client.player.getMainHandStack();
         if (stack == null || stack.isEmpty()) return null;
         Text itemName = stack.getName();
-        String plain = itemName.getString().trim();
-        if (plain.isEmpty()) return null;
-        String json = Text.Serialization.toJsonString(itemName, client.getNetworkHandler().getRegistryManager());
+        String stripped = Formatting.strip(itemName.getString());
+        if (stripped == null || stripped.trim().isEmpty()) return null;
+        String plain = stripped.trim();
+
+        String json = "";
+        try {
+            JsonElement el = TextCodecs.CODEC.encodeStart(
+                    client.getNetworkHandler().getRegistryManager().getOps(JsonOps.INSTANCE), itemName).result().orElse(null);
+            if (el != null) json = el.toString();
+        } catch (Exception ignored) {}
+
         int cleanCount = Math.max(1, count);
         long cleanPrice = Math.max(1L, price);
 
@@ -394,10 +422,13 @@ public class DivarChangerClient implements ClientModInitializer {
 
     static int getTargetSplitCount(ItemStack sample) {
         if (sample != null && !sample.isEmpty()) {
-            String itemName = sample.getName().getString().trim().toLowerCase(Locale.ROOT);
-            for (ProductEntry p : products) {
-                if (itemName.contains(p.plainName.toLowerCase(Locale.ROOT))) {
-                    return Math.max(1, Math.min(64, p.count));
+            String stripped = Formatting.strip(sample.getName().getString());
+            if (stripped != null) {
+                String itemName = stripped.trim().toLowerCase(Locale.ROOT);
+                for (ProductEntry p : products) {
+                    if (itemName.contains(p.plainName.toLowerCase(Locale.ROOT))) {
+                        return Math.max(1, Math.min(64, p.count));
+                    }
                 }
             }
         }
@@ -412,7 +443,7 @@ public class DivarChangerClient implements ClientModInitializer {
             return;
         }
         if (client.currentScreen != null || !clickQueue.isEmpty()) return;
-        int hotbarIdx = client.player.getInventory().selectedSlot;
+        int hotbarIdx = client.player.getInventory().getSelectedSlot();
         if (hotbarIdx < 0 || hotbarIdx > 8) return;
         int targetSlot = 36 + hotbarIdx;
         ItemStack current = client.player.getInventory().getStack(hotbarIdx);
@@ -452,7 +483,7 @@ public class DivarChangerClient implements ClientModInitializer {
             clickQueue.add(new int[]{srcSlot, 0});
         }
     }
-// === END PART 1C ===
+
     static int findMergeOrEmptySlot(MinecraftClient client, ItemStack stack, int excludeSlot, int rem) {
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
@@ -484,7 +515,8 @@ public class DivarChangerClient implements ClientModInitializer {
         String activeName = getSelectedProduct().plainName.toLowerCase(Locale.ROOT);
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
-            if (!st.isEmpty() && st.getCount() >= getTargetSplitCount(st) && st.getName().getString().toLowerCase(Locale.ROOT).contains(activeName)) return s;
+            String n = Formatting.strip(st.getName().getString());
+            if (!st.isEmpty() && st.getCount() >= getTargetSplitCount(st) && n != null && n.toLowerCase(Locale.ROOT).contains(activeName)) return s;
         }
         for (int s = 9; s <= 35; s++) {
             ItemStack st = client.player.playerScreenHandler.getSlot(s).getStack();
@@ -511,7 +543,7 @@ public class DivarChangerClient implements ClientModInitializer {
         List<String> valid = new ArrayList<>();
         for (PlayerListEntry e : handler.getPlayerList()) {
             if (e.getProfile() == null) continue;
-            String n = e.getProfile().getName();
+            String n = e.getProfile().name();
             if (n == null || !n.matches("^[a-zA-Z0-9_]{3,16}$") || n.equalsIgnoreCase(self) || n.equalsIgnoreCase(pName)) continue;
             if (isBlacklisted(n) || hasMavadforoshJob(e)) continue;
             valid.add(n);
@@ -592,8 +624,7 @@ public class DivarChangerClient implements ClientModInitializer {
     }
 
     static void ensureDefaultProduct() {
-        String defJson = "{\"extra\":[{\"color\":\"yellow\",\"text\":\"سیگار \"},{\"color\":\"#E87A24\",\"text\":\"بهمن\"}],\"text\":\"\"}";
-        products.add(new ProductEntry("سیگار بهمن", defJson, 4, 12L));
+        products.add(new ProductEntry("سیگار بهمن", "", 4, 12L));
     }
 
     static void loadProducts() {
@@ -681,5 +712,4 @@ public class DivarChangerClient implements ClientModInitializer {
         try { Files.write(BLACKLIST_FILE, blacklist, StandardCharsets.UTF_8); } catch (Exception ignored) {}
     }
 }
-// === END PART 1D (FINAL) ===
-    
+// === END PART 1C (FINAL) ===
