@@ -16,7 +16,7 @@ public class DivarConfigScreen extends Screen {
     private int panelX;
     private int panelY;
     private final int panelW = 420;
-    private final int panelH = 266;
+    private final int panelH = 282;
 
     private TextFieldWidget buyerField;
     private TextFieldWidget minField;
@@ -46,7 +46,7 @@ public class DivarConfigScreen extends Screen {
         int lx = panelX + 10;
         int lw = 175;
         int ly = panelY + 36;
-        int step = 20;
+        int step = 19;
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal("Mod: ").append(Text.literal(DivarChangerClient.masterEnabled ? "ON" : "OFF")
@@ -56,7 +56,7 @@ public class DivarConfigScreen extends Screen {
                     DivarChangerClient.masterEnabled = !DivarChangerClient.masterEnabled;
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly, lw, 18).build());
+                }).dimensions(lx, ly, lw, 17).build());
 
         Formatting modeCol = switch (DivarChangerClient.buyerMode) {
             case "RANDOM" -> Formatting.GREEN;
@@ -74,7 +74,7 @@ public class DivarConfigScreen extends Screen {
                     };
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly + step, lw, 18).build());
+                }).dimensions(lx, ly + step, lw, 17).build());
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal("Quick Fake: ").append(Text.literal(DivarChangerClient.quickFakeEnabled ? "ON" : "OFF")
@@ -84,7 +84,7 @@ public class DivarConfigScreen extends Screen {
                     DivarChangerClient.quickFakeEnabled = !DivarChangerClient.quickFakeEnabled;
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly + step * 2, lw, 18).build());
+                }).dimensions(lx, ly + step * 2, lw, 17).build());
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal("Split x4: ").append(Text.literal(DivarChangerClient.split4xEnabled ? "ON" : "OFF")
@@ -94,7 +94,7 @@ public class DivarConfigScreen extends Screen {
                     DivarChangerClient.split4xEnabled = !DivarChangerClient.split4xEnabled;
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly + step * 3, lw, 18).build());
+                }).dimensions(lx, ly + step * 3, lw, 17).build());
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal("Auto SS: ").append(Text.literal(DivarChangerClient.autoScreenshot ? "ON" : "OFF")
@@ -104,7 +104,7 @@ public class DivarConfigScreen extends Screen {
                     DivarChangerClient.autoScreenshot = !DivarChangerClient.autoScreenshot;
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly + step * 4, lw, 18).build());
+                }).dimensions(lx, ly + step * 4, lw, 17).build());
 
         String tLabel = DivarChangerClient.getTimerLabel();
         this.addDrawableChild(ButtonWidget.builder(
@@ -116,25 +116,36 @@ public class DivarConfigScreen extends Screen {
                     DivarChangerClient.resetTimer();
                     DivarChangerClient.saveSettings();
                     this.init();
-                }).dimensions(lx, ly + step * 5, lw, 18).build());
+                }).dimensions(lx, ly + step * 5, lw, 17).build());
+
+        // Row 7: NPC Complete ON/OFF
+        this.addDrawableChild(ButtonWidget.builder(
+                Text.literal("NPC Complete: ").append(Text.literal(DivarChangerClient.npcEnabled ? "ON" : "OFF")
+                        .formatted(DivarChangerClient.npcEnabled ? Formatting.GREEN : Formatting.RED, Formatting.BOLD)),
+                b -> {
+                    applyFieldEdits();
+                    DivarChangerClient.npcEnabled = !DivarChangerClient.npcEnabled;
+                    DivarChangerClient.saveSettings();
+                    this.init();
+                }).dimensions(lx, ly + step * 6, lw, 17).build());
 
         // Bottom row of left column: Test | Fake Sale | Reset $
-        int by = ly + step * 6 + 2;
+        int by = ly + step * 7 + 2;
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Test").formatted(Formatting.GOLD), b -> {
             applyFieldEdits();
             DivarChangerClient.executeFakeSale(this.client, false);
-        }).dimensions(lx, by, 44, 18).build());
+        }).dimensions(lx, by, 44, 17).build());
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Fake Sale").formatted(Formatting.GREEN, Formatting.BOLD), b -> {
             applyFieldEdits();
             DivarChangerClient.enqueueFakeSale();
-        }).dimensions(lx + 47, by, 72, 18).build());
+        }).dimensions(lx + 47, by, 72, 17).build());
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Reset $").formatted(Formatting.YELLOW), b -> {
             applyFieldEdits();
             DivarChangerClient.fakeBankOffset = 0;
             DivarChangerClient.saveSettings();
-        }).dimensions(lx + 122, by, 53, 18).build());
+        }).dimensions(lx + 122, by, 53, 17).build());
 
         // Right Column
         int rx = panelX + 195;
@@ -156,7 +167,7 @@ public class DivarConfigScreen extends Screen {
         this.addDrawableChild(maxField);
 
         // Product selector row
-        int prodY = panelY + 66;
+        int prodY = panelY + 68;
         DivarChangerClient.ProductEntry selProd = DivarChangerClient.getSelectedProduct();
         this.addDrawableChild(ButtonWidget.builder(
                 Text.literal(selProd.plainName).formatted(Formatting.YELLOW),
@@ -205,7 +216,7 @@ public class DivarConfigScreen extends Screen {
         }).dimensions(rx + 166, prodBtnY, 46, 18).build());
 
         // Blacklist input + Add
-        int blY = panelY + 120;
+        int blY = panelY + 124;
         blacklistField = new TextFieldWidget(this.textRenderer, rx, blY, 168, 16, Text.literal("Blacklist"));
         blacklistField.setMaxLength(20);
         this.addDrawableChild(blacklistField);
@@ -227,7 +238,7 @@ public class DivarConfigScreen extends Screen {
         if (blacklistPage >= totalPages) blacklistPage = totalPages - 1;
         if (blacklistPage < 0) blacklistPage = 0;
 
-        int listY = blY + 20;
+        int listY = blY + 21;
         for (int i = 0; i < perPage; i++) {
             int idx = blacklistPage * perPage + i;
             if (idx < totalBl) {
@@ -238,11 +249,11 @@ public class DivarConfigScreen extends Screen {
                             applyFieldEdits();
                             DivarChangerClient.removeFromBlacklist(bName);
                             this.init();
-                        }).dimensions(rx + (i * 107), listY, 104, 15).build());
+                        }).dimensions(rx + (i * 107), listY, 104, 16).build());
             }
         }
 
-        int pageY = panelY + 158;
+        int pageY = panelY + 168;
         this.addDrawableChild(ButtonWidget.builder(Text.literal("<"), b -> {
             applyFieldEdits();
             if (blacklistPage > 0) blacklistPage--;
@@ -304,7 +315,7 @@ public class DivarConfigScreen extends Screen {
         context.drawTextWithShadow(this.textRenderer, Text.literal("Emerald Edition").formatted(Formatting.GRAY), panelX + 114, panelY + 7, 0xFFAAAAAA);
 
         // Vertical divider
-        context.fill(panelX + 189, panelY + 25, panelX + 190, panelY + 178, 0xFF2B3440);
+        context.fill(panelX + 189, panelY + 25, panelX + 190, panelY + 193, 0xFF2B3440);
 
         // Left Section Title
         context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
@@ -317,20 +328,20 @@ public class DivarConfigScreen extends Screen {
         context.drawTextWithShadow(this.textRenderer, Text.literal("Min / Max:").formatted(Formatting.GRAY), rx + 132, panelY + 26, 0xFFBBBBBB);
 
         context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
-                .append(Text.literal("Product:").formatted(Formatting.WHITE)), rx, panelY + 56, 0xFFFFFFFF);
-        context.drawTextWithShadow(this.textRenderer, Text.literal("Cnt:").formatted(Formatting.GRAY), rx + 132, panelY + 56, 0xFFBBBBBB);
-        context.drawTextWithShadow(this.textRenderer, Text.literal("Price ($):").formatted(Formatting.GRAY), rx + 172, panelY + 56, 0xFFBBBBBB);
+                .append(Text.literal("Product:").formatted(Formatting.WHITE)), rx, panelY + 58, 0xFFFFFFFF);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Cnt:").formatted(Formatting.GRAY), rx + 132, panelY + 58, 0xFFBBBBBB);
+        context.drawTextWithShadow(this.textRenderer, Text.literal("Price ($):").formatted(Formatting.GRAY), rx + 172, panelY + 58, 0xFFBBBBBB);
 
         context.drawTextWithShadow(this.textRenderer, Text.literal("| ").formatted(Formatting.GREEN, Formatting.BOLD)
-                .append(Text.literal("Blacklist (Tap to remove):").formatted(Formatting.WHITE)), rx, panelY + 110, 0xFFFFFFFF);
+                .append(Text.literal("Blacklist (Tap to remove):").formatted(Formatting.WHITE)), rx, panelY + 114, 0xFFFFFFFF);
 
         int totalPages = Math.max(1, (int) Math.ceil(DivarChangerClient.blacklist.size() / 2.0));
         String pageStr = "Page " + (blacklistPage + 1) + "/" + totalPages;
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(pageStr).formatted(Formatting.GRAY), rx + 106, panelY + 162, 0xFFAAAAAA);
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(pageStr).formatted(Formatting.GRAY), rx + 106, panelY + 172, 0xFFAAAAAA);
 
         // Bottom STATUS OVERVIEW Box
         int boxX1 = panelX + 8;
-        int boxY1 = panelY + 180;
+        int boxY1 = panelY + 196;
         int boxX2 = panelX + panelW - 8;
         int boxY2 = panelY + panelH - 8;
         context.fill(boxX1, boxY1, boxX2, boxY2, 0xFF0E1318);
@@ -376,10 +387,10 @@ public class DivarConfigScreen extends Screen {
 
         Text line4 = Text.literal("Timer: ").formatted(Formatting.GRAY)
                 .append(Text.literal(DivarChangerClient.getTimerLabel()).formatted("OFF".equals(DivarChangerClient.getTimerLabel()) ? Formatting.RED : Formatting.GREEN))
-                .append(Text.literal(" | Blacklist: ").formatted(Formatting.GRAY))
-                .append(Text.literal(DivarChangerClient.blacklist.size() + " Blocked").formatted(Formatting.YELLOW))
-                .append(Text.literal(" | Anti-Mavadforosh: ").formatted(Formatting.GRAY))
-                .append(Text.literal("ON").formatted(Formatting.GREEN));
+                .append(Text.literal(" | BL: ").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.blacklist.size() + "").formatted(Formatting.YELLOW))
+                .append(Text.literal(" | NPC: ").formatted(Formatting.GRAY))
+                .append(Text.literal(DivarChangerClient.npcEnabled ? "ON" : "OFF").formatted(DivarChangerClient.npcEnabled ? Formatting.GREEN : Formatting.RED));
         context.drawTextWithShadow(this.textRenderer, line4, boxX1 + 8, boxY1 + 63, 0xFFFFFFFF);
 
         super.render(context, mouseX, mouseY, delta);
