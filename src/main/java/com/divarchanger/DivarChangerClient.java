@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.MerchantScreen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.network.PlayerListEntry;
@@ -30,6 +31,8 @@ import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.text.TextCodecs;
 import net.minecraft.util.Formatting;
+import net.minecraft.village.TradeOffer;
+import net.minecraft.village.TradeOfferList;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.InputStream;
@@ -75,6 +78,7 @@ public class DivarChangerClient implements ClientModInitializer {
     static boolean split4xEnabled = true;
     static boolean autoScreenshot = true;
     static boolean autoRotateProducts = false;
+    static boolean npcEnabled = true;
     static int timerPreset = 0;
     static int minRepeat = 6;
     static int maxRepeat = 22;
@@ -144,6 +148,10 @@ public class DivarChangerClient implements ClientModInitializer {
                 }
             }
 
+            if (masterEnabled && npcEnabled && client.currentScreen instanceof MerchantScreen ms) {
+                disableAllTrades(ms);
+            }
+
             if (client.currentScreen != null) {
                 clickQueue.clear();
             } else if (!clickQueue.isEmpty() && client.player != null && client.interactionManager != null) {
@@ -186,6 +194,34 @@ public class DivarChangerClient implements ClientModInitializer {
             dispatcher.register(ClientCommandManager.literal("dv")
                     .executes(c -> { pendingOpenMenu = true; return 1; })
                     .then(ClientCommandManager.literal("menu").executes(c -> { pendingOpenMenu = true; return 1; }))
+                    .then(ClientCommandManager.literal("npc")
+                            .executes(c -> {
+                                npcEnabled = !npcEnabled;
+                                saveSettings();
+                                if (npcEnabled && !masterEnabled) {
+                                    sendInfo(c.getSource(), "NPC Complete: ON (Mod khamoosh ast - /dv on bezan)", Formatting.YELLOW);
+                                } else {
+                                    sendInfo(c.getSource(), "NPC Complete: " + (npcEnabled ? "ON" : "OFF"),
+                                            npcEnabled ? Formatting.GREEN : Formatting.RED);
+                                }
+                                return 1;
+                            })
+                            .then(ClientCommandManager.literal("on").executes(c -> {
+                                npcEnabled = true;
+                                saveSettings();
+                                if (masterEnabled) {
+                                    sendInfo(c.getSource(), "NPC Complete: ON", Formatting.GREEN);
+                                } else {
+                                    sendInfo(c.getSource(), "NPC Complete: ON (Mod khamoosh ast - /dv on bezan)", Formatting.YELLOW);
+                                }
+                                return 1;
+                            }))
+                            .then(ClientCommandManager.literal("off").executes(c -> {
+                                npcEnabled = false;
+                                saveSettings();
+                                sendInfo(c.getSource(), "NPC Complete: OFF", Formatting.RED);
+                                return 1;
+                            })))
                     .then(ClientCommandManager.literal("split").executes(c -> { splitActiveHotbarSlotToTarget(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("spilit").executes(c -> { splitActiveHotbarSlotToTarget(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("additem")
@@ -267,6 +303,18 @@ public class DivarChangerClient implements ClientModInitializer {
             }
         }
         return true;
+    }
+
+    static void disableAllTrades(MerchantScreen ms) {
+        try {
+            TradeOfferList recipes = ms.getScreenHandler().getRecipes();
+            if (recipes == null || recipes.isEmpty()) return;
+            for (TradeOffer offer : recipes) {
+                if (offer != null && !offer.isDisabled()) {
+                    offer.disable();
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     public static void onFrameStart() {
@@ -657,7 +705,7 @@ public class DivarChangerClient implements ClientModInitializer {
         try {
             if (Files.exists(SETTINGS_FILE)) {
                 Properties p = new Properties();
-                try (InputStream in = Files.newInputStream(SETTINGS_FILE)) { p.load(in); }
+    try (InputStream in = Files.newInputStream(SETTINGS_FILE)) { p.load(in); }
                 customBuyer = p.getProperty("customBuyer", "Player123");
                 masterEnabled = Boolean.parseBoolean(p.getProperty("masterEnabled", "true"));
                 buyerMode = p.getProperty("buyerMode", "RANDOM");
@@ -665,6 +713,7 @@ public class DivarChangerClient implements ClientModInitializer {
                 split4xEnabled = Boolean.parseBoolean(p.getProperty("split4xEnabled", "true"));
                 autoScreenshot = Boolean.parseBoolean(p.getProperty("autoScreenshot", "true"));
                 autoRotateProducts = Boolean.parseBoolean(p.getProperty("autoRotateProducts", "false"));
+                npcEnabled = Boolean.parseBoolean(p.getProperty("npcEnabled", "true"));
                 timerPreset = Integer.parseInt(p.getProperty("timerPreset", "0"));
                 minRepeat = Integer.parseInt(p.getProperty("minRepeat", "6"));
                 maxRepeat = Integer.parseInt(p.getProperty("maxRepeat", "22"));
@@ -686,6 +735,7 @@ public class DivarChangerClient implements ClientModInitializer {
             p.setProperty("split4xEnabled", Boolean.toString(split4xEnabled));
             p.setProperty("autoScreenshot", Boolean.toString(autoScreenshot));
             p.setProperty("autoRotateProducts", Boolean.toString(autoRotateProducts));
+            p.setProperty("npcEnabled", Boolean.toString(npcEnabled));
             p.setProperty("timerPreset", Integer.toString(timerPreset));
             p.setProperty("minRepeat", Integer.toString(minRepeat));
             p.setProperty("maxRepeat", Integer.toString(maxRepeat));
